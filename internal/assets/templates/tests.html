@@ -2,14 +2,14 @@
 {{if eq .Step "asigs"}}
   <div class="card" style="margin-bottom:18px;">
     <h1 style="margin:0 0 4px;">Tests — Elige asignatura</h1>
-    <p class="muted" style="margin:0;">El servidor recuerda tus preguntas respondidas y tu porcentaje de aciertos.</p>
+    <p class="muted" style="margin:0;">Corrección oficial (+1.00 / -0.33 / en blanco 0.00), opciones barajadas y seguimiento en servidor.</p>
   </div>
   {{if not .Asigs}}
     <div class="card"><p class="muted">Todavía no hay bancos de test cargados.</p></div>
   {{else}}
     <div class="grid">
       {{range .Asigs}}
-        <a href="/tests/{{.Slug}}" class="card" style="display:flex;flex-direction:column;gap:8px;color:inherit;text-decoration:none;">
+        <a href="/tests/{{.Slug}}" class="card" style="display:flex;flex-direction:column;gap:8px;color:inherit;text-decoration:none;border-left:4px solid var(--accent);">
           <h3 style="margin:0;color:var(--accent);">{{.Nombre}}</h3>
           <div class="row" style="gap:6px;">
             <span class="badge">{{.Bancos}} temas</span>
@@ -60,7 +60,7 @@
     <div class="spacer"></div>
     <span class="muted" id="tm-stats">Cargando...</span>
   </div>
-  <div id="tm-runner" class="card">
+  <div id="tm-runner" class="card" style="max-width:820px;margin:0 auto;">
     <p class="muted">Cargando preguntas...</p>
   </div>
   <script>
@@ -70,29 +70,84 @@
     const mode = "{{.Mode}}";
     const runner = document.getElementById("tm-runner");
     const statsEl = document.getElementById("tm-stats");
+    let allQuestions = [];
     let questions = [];
-    let idx = 0, hits = 0, done = 0;
+    let results = [];
+    let idx = 0, hits = 0, wrong = 0, blank = 0;
+
+    function shuffle(arr) {
+      const a = arr.slice();
+      for (let i = a.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [a[i], a[j]] = [a[j], a[i]];
+      }
+      return a;
+    }
 
     const url = `/api/v1/tests/${encodeURIComponent(slug)}/${encodeURIComponent(codigo)}` + (mode ? `?mode=${encodeURIComponent(mode)}` : "");
     fetch(url)
       .then(r => r.json())
       .then(data => {
-        questions = data.questions || [];
-        if (!questions.length) {
+        allQuestions = data.questions || [];
+        if (!allQuestions.length) {
           runner.innerHTML = "<p>No hay preguntas pendientes en este modo. ¡Enhorabuena!</p>";
+          statsEl.textContent = "0 preguntas";
           return;
         }
-        render();
+        renderSetup();
       });
 
-    function render() {
-      statsEl.textContent = `Pregunta ${idx + 1}/${questions.length} · Aciertos: ${hits}/${done}`;
+    function renderSetup() {
+      statsEl.textContent = `${allQuestions.length} disponibles`;
+      runner.innerHTML = `
+        <h2 style="margin-top:0;">Configurar test</h2>
+        <p class="muted">Hay <strong>${allQuestions.length}</strong> preguntas disponibles. Puntuación oficial: <strong>+1,00</strong> acierto, <strong>-0,33</strong> fallo, <strong>0,00</strong> en blanco.</p>
+        <div class="row" style="margin:14px 0;">
+          <label style="margin:0;">Número de preguntas:</label>
+          <select id="tm-count" style="width:140px;">
+            <option value="10">10</option>
+            <option value="20" selected>20</option>
+            <option value="30">30</option>
+            <option value="50">50</option>
+            <option value="0">Todas (${allQuestions.length})</option>
+          </select>
+          <button class="btn" id="tm-start-btn" type="button">Empezar test →</button>
+        </div>
+      `;
+      document.getElementById("tm-start-btn").onclick = () => {
+        const n = parseInt(document.getElementById("tm-count").value, 10) || 0;
+        const pool = n > 0 && n < allQuestions.length ? allQuestions.slice(0, n) : allQuestions.slice();
+        // Shuffle options safely while preserving original index for server tracking
+        questions = pool.map(q => {
+          const indexed = q.opciones.map((txt, origIdx) => ({ txt, origIdx }));
+          const mixed = shuffle(indexed);
+          return { ...q, mixed };
+        });
+        results = []; idx = 0; hits = 0; wrong = 0; blank = 0;
+        renderQuestion();
+      };
+    }
+
+    function scoreNum() {
+      return Math.max(0, hits - wrong * 0.33);
+    }
+
+    function renderQuestion() {
       const q = questions[idx];
       if (!q) {
-        runner.innerHTML = `<h2>Test completado</h2><p>Resultado: <strong>${hits} / ${done}</strong> (${done ? Math.round((hits/done)*100) : 0}%)</p><button class="btn" onclick="location.reload()">Repetir</button>`;
+        renderSummary();
         return;
       }
+      statsEl.textContent = `${idx + 1}/${questions.length} · ✅ ${hits} · ❌ ${wrong} · ⚪ ${blank} · Nota: ${scoreNum().toFixed(2)}`;
       runner.innerHTML = "";
+
+      const prog = document.createElement("div");
+      prog.style.cssText = "height:6px;background:var(--surface-2);border-radius:999px;overflow:hidden;margin-bottom:16px;";
+      const fill = document.createElement("div");
+      fill.style.cssText = `height:100%;background:var(--accent);width:${Math.round((idx / questions.length) * 100)}%;`;
+      prog.appendChild(fill);
+      runner.appendChild(prog);
+
       const meta = document.createElement("div");
       meta.className = "row";
       meta.style.marginBottom = "10px";
@@ -117,42 +172,114 @@
       exp.style.display = "none";
       exp.className = "alert";
 
+      const actions = document.createElement("div");
+      actions.className = "row";
+      actions.style.marginTop = "14px";
+
+      const blankBtn = document.createElement("button");
+      blankBtn.className = "btn btn-secondary btn-sm";
+      blankBtn.type = "button";
+      blankBtn.textContent = "Dejar en blanco / Saltar";
+
       const nextBtn = document.createElement("button");
       nextBtn.className = "btn";
+      nextBtn.type = "button";
       nextBtn.style.display = "none";
-      nextBtn.style.marginTop = "12px";
-      nextBtn.textContent = idx + 1 < questions.length ? "Siguiente pregunta →" : "Ver resultado";
-      nextBtn.onclick = () => { idx++; render(); };
+      nextBtn.textContent = idx + 1 < questions.length ? "Siguiente pregunta →" : "Ver corrección final";
+      nextBtn.onclick = () => { idx++; renderQuestion(); };
 
       let answered = false;
-      const buttons = q.opciones.map((opt, oi) => {
+      const buttons = q.mixed.map(item => {
         const btn = document.createElement("button");
         btn.className = "option-btn";
-        btn.textContent = opt;
+        btn.textContent = item.txt;
         btn.onclick = () => {
           if (answered) return;
           answered = true;
-          done++;
-          const ok = oi === q.correcta;
-          if (ok) hits++;
+          blankBtn.style.display = "none";
+          const ok = item.origIdx === q.correcta;
+          if (ok) hits++; else wrong++;
           btn.classList.add(ok ? "correct" : "wrong");
-          buttons[q.correcta].classList.add("correct");
+          q.mixed.forEach((m, bi) => {
+            if (m.origIdx === q.correcta) buttons[bi].classList.add("correct");
+          });
+          results.push({ q, chosen: item.txt, status: ok ? "ok" : "wrong" });
           exp.className = "alert " + (ok ? "alert-ok" : "alert-bad");
           exp.textContent = (ok ? "Correcta. " : "Incorrecta. ") + (q.explicacion || "");
           exp.style.display = "block";
           nextBtn.style.display = "inline-flex";
-          statsEl.textContent = `Pregunta ${idx + 1}/${questions.length} · Aciertos: ${hits}/${done}`;
+          statsEl.textContent = `${idx + 1}/${questions.length} · ✅ ${hits} · ❌ ${wrong} · ⚪ ${blank} · Nota: ${scoreNum().toFixed(2)}`;
           fetch("/api/v1/tests/answer", {
             method: "POST",
             headers: {"Content-Type": "application/json"},
-            body: JSON.stringify({ pregunta_id: q.id, selected_idx: oi, asig: slug, codigo: codigo })
+            body: JSON.stringify({ pregunta_id: q.id, selected_idx: item.origIdx, asig: slug, codigo: codigo })
           }).catch(() => {});
         };
         runner.appendChild(btn);
         return btn;
       });
+
+      blankBtn.onclick = () => {
+        if (answered) return;
+        answered = true;
+        blank++;
+        results.push({ q, chosen: "(en blanco)", status: "blank" });
+        idx++;
+        renderQuestion();
+      };
+
+      actions.appendChild(blankBtn);
+      actions.appendChild(nextBtn);
       runner.appendChild(exp);
-      runner.appendChild(nextBtn);
+      runner.appendChild(actions);
+    }
+
+    function renderSummary() {
+      const score = scoreNum();
+      const maxScore = questions.length;
+      const pct = maxScore ? Math.round((score / maxScore) * 100) : 0;
+      const pass = pct >= 50;
+      statsEl.textContent = `Finalizado · Nota: ${score.toFixed(2)}/${maxScore}`;
+      runner.innerHTML = "";
+
+      const top = document.createElement("div");
+      top.innerHTML = `
+        <h2 style="margin-top:0;">Resultado final</h2>
+        <div class="row" style="margin-bottom:14px;">
+          <span class="badge ${pass ? "badge-ok" : "badge-bad"}" style="font-size:1rem;padding:6px 14px;">${score.toFixed(2)} / ${maxScore} (${pct}%)</span>
+          <span class="badge badge-ok">✅ ${hits} aciertos</span>
+          <span class="badge badge-bad">❌ ${wrong} fallos</span>
+          <span class="badge">⚪ ${blank} en blanco</span>
+        </div>
+        <div class="row" style="margin-bottom:20px;">
+          <button class="btn" onclick="location.reload()">Nuevo intento</button>
+          <a class="btn btn-secondary" href="/tests/${encodeURIComponent(slug)}/${encodeURIComponent(codigo)}?mode=pending">Repasar falladas / sin hacer</a>
+        </div>
+        <h3>Revisión detallada</h3>
+      `;
+      runner.appendChild(top);
+
+      results.forEach((r, i) => {
+        const box = document.createElement("div");
+        const color = r.status === "ok" ? "var(--ok)" : r.status === "wrong" ? "var(--bad)" : "var(--muted)";
+        box.style.cssText = `padding:12px 14px;border-left:4px solid ${color};background:var(--surface-2);border-radius:6px;margin-bottom:10px;`;
+        const correctTxt = r.q.opciones[r.q.correcta] || "";
+        const qEl = document.createElement("div");
+        qEl.style.fontWeight = "600";
+        qEl.textContent = `${i + 1}. ${r.q.pregunta}`;
+        const aEl = document.createElement("div");
+        aEl.className = "muted";
+        aEl.style.marginTop = "4px";
+        aEl.textContent = `Tu respuesta: ${r.chosen} | Correcta: ${correctTxt}`;
+        const eEl = document.createElement("div");
+        eEl.style.marginTop = "4px";
+        eEl.style.fontSize = "0.88rem";
+        eEl.textContent = r.q.explicacion || "";
+        box.appendChild(qEl);
+        box.appendChild(aEl);
+        if (r.q.explicacion) box.appendChild(eEl);
+        runner.appendChild(box);
+      });
     }
   })();
   </script>

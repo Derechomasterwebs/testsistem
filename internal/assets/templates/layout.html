@@ -14,9 +14,9 @@
       } catch (e) {}
     })();
   </script>
-  <link rel="stylesheet" href="/static/app.css">
+  <link rel="stylesheet" href="/static/app.css?v={{if .Version}}{{.Version}}{{else}}0.1.7{{end}}">
 </head>
-<body>
+<body{{if .IsReader}} class="is-reader"{{end}}>
   <header class="topbar no-print">
     <a class="brand" href="/">⚖️ TestMaster</a>
     <nav class="nav">
@@ -34,7 +34,7 @@
       </form>
     {{end}}
   </header>
-  <main class="container">
+  <main class="{{if .IsReader}}reader-main{{else}}container{{end}}">
     {{template "content" .}}
   </main>
   <script>

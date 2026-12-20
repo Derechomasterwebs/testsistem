@@ -1,36 +1,36 @@
 :root {
   color-scheme: light;
-  --bg: #f4f6f9;
+  --bg: #f8f9fa;
   --surface: #ffffff;
-  --surface-2: #edf1f6;
-  --text: #1e293b;
+  --surface-2: #f1f3f5;
+  --text: #212529;
   --heading: #0f172a;
-  --muted: #64748b;
-  --border: #dbe3ee;
-  --accent: #1d4ed8;
-  --accent-soft: #dbeafe;
+  --muted: #6c757d;
+  --border: #dee2e6;
+  --accent: #0d6efd;
+  --accent-soft: #e7f1ff;
   --ok: #15803d;
   --ok-soft: #dcfce7;
   --warn: #b45309;
   --warn-soft: #fef3c7;
   --bad: #b91c1c;
   --bad-soft: #fee2e2;
-  --shadow: 0 1px 3px rgba(15, 23, 42, 0.06);
-  --radius: 12px;
+  --shadow: 0 1px 3px rgba(0, 0, 0, 0.06);
+  --radius: 10px;
 }
 
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
     color-scheme: dark;
-    --bg: #0d1117;
-    --surface: #161b22;
-    --surface-2: #21262d;
-    --text: #d8dee9;
-    --heading: #f0f6fc;
-    --muted: #8b949e;
-    --border: #30363d;
+    --bg: #0f172a;
+    --surface: #1e293b;
+    --surface-2: #0f172a;
+    --text: #e2e8f0;
+    --heading: #f8fafc;
+    --muted: #94a3b8;
+    --border: #334155;
     --accent: #60a5fa;
-    --accent-soft: #172554;
+    --accent-soft: #1e3a8a;
     --ok: #4ade80;
     --ok-soft: #052e16;
     --warn: #fbbf24;
@@ -43,15 +43,15 @@
 
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --bg: #0d1117;
-  --surface: #161b22;
-  --surface-2: #21262d;
-  --text: #d8dee9;
-  --heading: #f0f6fc;
-  --muted: #8b949e;
-  --border: #30363d;
+  --bg: #0f172a;
+  --surface: #1e293b;
+  --surface-2: #0f172a;
+  --text: #e2e8f0;
+  --heading: #f8fafc;
+  --muted: #94a3b8;
+  --border: #334155;
   --accent: #60a5fa;
-  --accent-soft: #172554;
+  --accent-soft: #1e3a8a;
   --ok: #4ade80;
   --ok-soft: #052e16;
   --warn: #fbbf24;
@@ -59,6 +59,24 @@
   --bad: #f87171;
   --bad-soft: #450a0a;
   --shadow: none;
+}
+
+body.is-reader {
+  height: 100vh;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+.reader-main {
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  max-width: none;
+  padding: 0;
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
 }
 
 * { box-sizing: border-box; }

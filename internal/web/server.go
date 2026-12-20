@@ -134,7 +134,11 @@ func (s *Server) StartBackground(ctx context.Context) {
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	staticSub, _ := fs.Sub(assets.FS, "static")
-	mux.Handle("GET /static/", http.StripPrefix("/static/", http.FileServer(http.FS(staticSub))))
+	staticHandler := http.StripPrefix("/static/", http.FileServer(http.FS(staticSub)))
+	mux.Handle("GET /static/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-cache")
+		staticHandler.ServeHTTP(w, r)
+	}))
 
 	// Health (public)
 	mux.HandleFunc("GET /health", s.handleHealth)
@@ -192,8 +196,10 @@ func (s *Server) Handler() http.Handler {
 }
 
 type baseData struct {
-	Title string
-	User  *auth.User
+	Title    string
+	User     *auth.User
+	Version  string
+	IsReader bool
 }
 
 func (s *Server) render(w http.ResponseWriter, page string, data any, status int) {
@@ -645,7 +651,7 @@ func (s *Server) handleDoc(tipo string) http.HandlerFunc {
 			HasLeadingH1 bool
 			LeyesAPIURL  string
 		}{
-			baseData:     baseData{Title: d.Titulo, User: u},
+			baseData:     baseData{Title: d.Titulo, User: u, Version: s.version, IsReader: true},
 			Doc:          d,
 			HTML:         d.HTML,
 			TOC:          d.TOC,
@@ -699,16 +705,28 @@ func (s *Server) handleLibro(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
 	q := strings.TrimSpace(r.URL.Query().Get("q"))
 	tipo := strings.TrimSpace(r.URL.Query().Get("tipo"))
+	asig := strings.TrimSpace(r.URL.Query().Get("asig"))
 	type hitView struct {
 		search.Hit
 		SnippetHTML template.HTML
 	}
+	var asigs []switcherOption
+	if ar, err := s.db.SQL().QueryContext(ctx, `SELECT slug, nombre FROM asignaturas WHERE visible = 1 ORDER BY orden ASC, nombre ASC`); err == nil {
+		for ar.Next() {
+			var o switcherOption
+			if err := ar.Scan(&o.Slug, &o.Label); err == nil {
+				asigs = append(asigs, o)
+			}
+		}
+		ar.Close()
+	}
 	var hits []hitView
 	var searchErr string
 	if q != "" {
-		res, err := search.Search(r.Context(), s.db, q, "", tipo, 40)
+		res, err := search.Search(ctx, s.db, q, asig, tipo, 60)
 		if err != nil {
 			log.Printf("[search] error for %q: %v", q, err)
 			searchErr = "Error ejecutando la búsqueda: " + err.Error()
@@ -721,12 +739,16 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 		baseData
 		Query string
 		Tipo  string
+		Asig  string
+		Asigs []switcherOption
 		Hits  []hitView
 		Error string
 	}{
-		baseData: baseData{Title: "Buscar", User: s.currentUser(r)},
+		baseData: baseData{Title: "Buscar", User: s.currentUser(r), Version: s.version},
 		Query:    q,
 		Tipo:     tipo,
+		Asig:     asig,
+		Asigs:    asigs,
 		Hits:     hits,
 		Error:    searchErr,
 	}, http.StatusOK)

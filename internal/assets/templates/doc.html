@@ -67,13 +67,6 @@
 
 <script>
 (function() {
-  // Collapse outer container padding on reader view so the split-scroll layout uses full viewport
-  const mainEl = document.querySelector("main.container");
-  if (mainEl) {
-    mainEl.style.maxWidth = "none";
-    mainEl.style.padding = "0";
-  }
-
   // Smooth TOC anchor scrolling inside the independent reader pane
   const pane = document.getElementById("tm-reader-pane");
   document.querySelectorAll(".reader-toc a[href^='#']").forEach(a => {
