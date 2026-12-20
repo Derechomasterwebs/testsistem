@@ -96,6 +96,39 @@ func (s *Server) StartBackground(ctx context.Context) {
 			}
 		}
 	}()
+	// Periodic AI cron: checks if populated apuntes lack esquemas or tests and generates them
+	go func() {
+		var lastRun time.Time
+		t := time.NewTicker(1 * time.Minute)
+		defer t.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-t.C:
+				cfg := s.getCfg()
+				if !cfg.AICronEnabled {
+					continue
+				}
+				interval := cfg.AICronInterval
+				if interval < 15*time.Minute {
+					interval = 6 * time.Hour
+				}
+				if !lastRun.IsZero() && time.Since(lastRun) < interval {
+					continue
+				}
+				lastRun = time.Now()
+				sweepCtx, cancel := context.WithTimeout(ctx, 10*time.Minute)
+				esq, tst, err := s.ai.RunMissingContentSweep(sweepCtx, cfg.AIBatchSize, cfg.AICronBatchMax)
+				cancel()
+				if err != nil {
+					log.Printf("[ai-cron] error: %v", err)
+				} else if esq > 0 || tst > 0 {
+					log.Printf("[ai-cron] generados %d esquemas y %d tests", esq, tst)
+				}
+			}
+		}
+	}()
 }
 
 func (s *Server) Handler() http.Handler {
@@ -132,6 +165,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /admin/ai/provider/delete", s.requireAdmin(s.handleAdminProviderDelete))
 	mux.HandleFunc("POST /admin/ai/esquema", s.requireAdmin(s.handleAdminGenerateEsquema))
 	mux.HandleFunc("POST /admin/ai/test", s.requireAdmin(s.handleAdminGenerateTest))
+	mux.HandleFunc("POST /admin/ai/sweep", s.requireAdmin(s.handleAdminRunAISweep))
 	mux.HandleFunc("POST /admin/import/github", s.requireAdmin(s.handleAdminImportGitHub))
 	mux.HandleFunc("POST /admin/reindex", s.requireAdmin(s.handleAdminReindex))
 	mux.HandleFunc("GET /admin/backup/download", s.requireAdmin(s.handleAdminBackupDownload))

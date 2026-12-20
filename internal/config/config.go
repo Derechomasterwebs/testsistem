@@ -28,11 +28,14 @@ type Config struct {
 	TelegramBotUsername   string
 	TelegramPollEnabled   bool
 	TelegramNotifyUpdates bool
-	// Auto AI generation thresholds
+	// Auto AI generation thresholds & periodic sweep cron
 	AIAutoEnabled       bool
 	AIExpandThreshold   float64
 	AIBatchSize         int
 	AIAutoEsquemaOnSave bool
+	AICronEnabled       bool
+	AICronInterval      time.Duration
+	AICronBatchMax      int
 }
 
 // Load reads configuration from environment variables. If envPath is provided
@@ -82,6 +85,9 @@ func Load(envPath string) Config {
 		AIExpandThreshold:   getEnvFloat("AI_EXPAND_THRESHOLD", 0.85),
 		AIBatchSize:         getEnvInt("AI_BATCH_SIZE", 10),
 		AIAutoEsquemaOnSave: getEnvBool("AI_AUTO_ESQUEMA_ON_SAVE", false),
+		AICronEnabled:       getEnvBool("AI_CRON_ENABLED", false),
+		AICronInterval:      getEnvDuration("AI_CRON_INTERVAL", 6*time.Hour),
+		AICronBatchMax:      getEnvInt("AI_CRON_BATCH_MAX", 3),
 	}
 }
 
@@ -141,6 +147,15 @@ func (c *Config) ApplyOverrides(ov map[string]string) {
 	}
 	if v, ok := ov["ai_auto_esquema_on_save"]; ok && v != "" {
 		c.AIAutoEsquemaOnSave = parseBool(v, c.AIAutoEsquemaOnSave)
+	}
+	if v, ok := ov["ai_cron_enabled"]; ok && v != "" {
+		c.AICronEnabled = parseBool(v, c.AICronEnabled)
+	}
+	if d, err := time.ParseDuration(strings.TrimSpace(ov["ai_cron_interval"])); err == nil && d >= 15*time.Minute {
+		c.AICronInterval = d
+	}
+	if n, err := strconv.Atoi(strings.TrimSpace(ov["ai_cron_batch_max"])); err == nil && n >= 1 && n <= 20 {
+		c.AICronBatchMax = n
 	}
 	if f, err := strconv.ParseFloat(strings.TrimSpace(ov["ai_expand_threshold"]), 64); err == nil && f >= 0.5 && f <= 1.0 {
 		c.AIExpandThreshold = f

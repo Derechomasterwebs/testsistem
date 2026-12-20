@@ -408,10 +408,31 @@
         <input type="number" name="ai_batch_size" value="{{.Cfg.AIBatchSize}}" min="1" max="50">
       </div>
     </div>
+    <div class="row" style="margin-top:10px;padding-top:10px;border-top:1px solid var(--border);">
+      <label style="margin:0;display:flex;align-items:center;gap:6px;">
+        <input type="checkbox" name="ai_cron_enabled" value="1" {{if .Cfg.AICronEnabled}}checked{{end}}> Activar cron periódico (crear esquemas/tests faltantes)
+      </label>
+      <div style="width:130px;">
+        <label>Intervalo (ej. 6h)</label>
+        <input type="text" name="ai_cron_interval" value="{{.Cfg.AICronInterval}}" placeholder="6h">
+      </div>
+      <div style="width:140px;">
+        <label>Máx. por ciclo</label>
+        <input type="number" name="ai_cron_batch_max" value="{{.Cfg.AICronBatchMax}}" min="1" max="20">
+      </div>
+    </div>
     <div style="margin-top:12px;">
       <button class="btn" type="submit">Guardar configuración</button>
     </div>
   </form>
+  <div class="row" style="margin-top:14px;padding-top:14px;border-top:1px solid var(--border);">
+    <span class="badge {{if gt .Stats.MissingEsquemas 0}}badge-warn{{else}}badge-ok{{end}}">Faltan {{.Stats.MissingEsquemas}} esquemas</span>
+    <span class="badge {{if gt .Stats.MissingTests 0}}badge-warn{{else}}badge-ok{{end}}">Faltan {{.Stats.MissingTests}} tests</span>
+    <div class="spacer"></div>
+    <form method="post" action="/admin/ai/sweep" style="display:inline;">
+      <button class="btn btn-secondary" type="submit">⚡ Revisar y generar faltantes ahora</button>
+    </form>
+  </div>
 </section>
 
 <section class="card" style="margin-bottom:20px;">

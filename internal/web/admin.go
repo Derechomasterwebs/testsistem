@@ -92,15 +92,18 @@ func (s *Server) handleAdminLogout(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleAdminDashboard(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	var stats struct {
-		Apuntes      int
-		Esquemas     int
-		Preguntas    int
-		PendingUsers int
+		Apuntes         int
+		Esquemas        int
+		Preguntas       int
+		PendingUsers    int
+		MissingEsquemas int
+		MissingTests    int
 	}
 	_ = s.db.SQL().QueryRowContext(ctx, `SELECT COUNT(*) FROM documentos WHERE tipo='apunte'`).Scan(&stats.Apuntes)
 	_ = s.db.SQL().QueryRowContext(ctx, `SELECT COUNT(*) FROM documentos WHERE tipo='esquema'`).Scan(&stats.Esquemas)
 	_ = s.db.SQL().QueryRowContext(ctx, `SELECT COUNT(*) FROM test_preguntas`).Scan(&stats.Preguntas)
 	_ = s.db.SQL().QueryRowContext(ctx, `SELECT COUNT(*) FROM users WHERE status='pending'`).Scan(&stats.PendingUsers)
+	stats.MissingEsquemas, stats.MissingTests = s.ai.CountMissingContent(ctx)
 
 	rows, _ := s.db.SQL().QueryContext(
 		ctx,
@@ -448,10 +451,36 @@ func (s *Server) handleAdminConfigSave(w http.ResponseWriter, r *http.Request) {
 	} else {
 		_ = s.db.SetConfig(ctx, "ai_auto_esquema_on_save", "false")
 	}
+	if r.FormValue("ai_cron_enabled") == "1" {
+		_ = s.db.SetConfig(ctx, "ai_cron_enabled", "true")
+	} else {
+		_ = s.db.SetConfig(ctx, "ai_cron_enabled", "false")
+	}
+	if v := strings.TrimSpace(r.FormValue("ai_cron_interval")); v != "" {
+		_ = s.db.SetConfig(ctx, "ai_cron_interval", v)
+	}
+	if v := strings.TrimSpace(r.FormValue("ai_cron_batch_max")); v != "" {
+		_ = s.db.SetConfig(ctx, "ai_cron_batch_max", v)
+	}
 	_ = s.db.SetConfig(ctx, "ai_expand_threshold", strings.TrimSpace(r.FormValue("ai_expand_threshold")))
 	_ = s.db.SetConfig(ctx, "ai_batch_size", strings.TrimSpace(r.FormValue("ai_batch_size")))
 	s.ReloadConfig(ctx)
 	http.Redirect(w, r, "/admin?msg="+url.QueryEscape("Configuración guardada."), http.StatusSeeOther)
+}
+
+func (s *Server) handleAdminRunAISweep(w http.ResponseWriter, r *http.Request) {
+	cfg := s.getCfg()
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+		defer cancel()
+		esq, tst, err := s.ai.RunMissingContentSweep(ctx, cfg.AIBatchSize, cfg.AICronBatchMax)
+		if err != nil {
+			log.Printf("[ai-sweep] manual error: %v", err)
+		} else {
+			log.Printf("[ai-sweep] manual OK: %d esquemas, %d tests", esq, tst)
+		}
+	}()
+	http.Redirect(w, r, "/admin?msg="+url.QueryEscape(fmt.Sprintf("Revisión lanzada en segundo plano (máx. %d elementos faltantes). Revisa la tabla de trabajos recientes.", cfg.AICronBatchMax)), http.StatusSeeOther)
 }
 
 func (s *Server) handleAdminProviderAdd(w http.ResponseWriter, r *http.Request) {

@@ -473,3 +473,120 @@ func trimForPrompt(s string, maxChars int) string {
 	}
 	return string(r[:maxChars]) + "\n\n[...contenido truncado por longitud...]"
 }
+
+// CountMissingContent returns how many populated apuntes lack an esquema or a test bank.
+func (s *Service) CountMissingContent(ctx context.Context) (missingEsquemas int, missingTests int) {
+	_ = s.db.SQL().QueryRowContext(
+		ctx,
+		`SELECT COUNT(*) FROM documentos d
+		 JOIN asignaturas a ON a.id = d.asignatura_id
+		 WHERE d.tipo = 'apunte' AND TRIM(d.markdown) != ''
+		   AND NOT EXISTS (
+		     SELECT 1 FROM documentos e
+		     WHERE e.asignatura_id = d.asignatura_id AND e.tipo = 'esquema' AND e.codigo = d.codigo AND TRIM(e.markdown) != ''
+		   )`,
+	).Scan(&missingEsquemas)
+
+	_ = s.db.SQL().QueryRowContext(
+		ctx,
+		`SELECT COUNT(*) FROM documentos d
+		 JOIN asignaturas a ON a.id = d.asignatura_id
+		 WHERE d.tipo = 'apunte' AND TRIM(d.markdown) != ''
+		   AND NOT EXISTS (
+		     SELECT 1 FROM test_bancos b
+		     JOIN test_preguntas p ON p.banco_id = b.id AND p.activa = 1
+		     WHERE b.asignatura_id = d.asignatura_id AND b.codigo = d.codigo
+		   )`,
+	).Scan(&missingTests)
+	return missingEsquemas, missingTests
+}
+
+// RunMissingContentSweep scans populated apuntes for missing esquemas or empty/missing
+// test banks and generates up to maxTopics items per run using configured AI providers.
+func (s *Service) RunMissingContentSweep(ctx context.Context, batchSize, maxTopics int) (int, int, error) {
+	if !s.lockKey("__sweep__") {
+		return 0, 0, errors.New("ya hay una revisión automática en curso")
+	}
+	defer s.unlockKey("__sweep__")
+
+	if maxTopics <= 0 {
+		maxTopics = 3
+	}
+	if batchSize <= 0 {
+		batchSize = 10
+	}
+
+	type candidate struct {
+		slug       string
+		codigo     string
+		needEsq    bool
+		needTest   bool
+	}
+	rows, err := s.db.SQL().QueryContext(
+		ctx,
+		`SELECT a.slug, d.codigo,
+		        NOT EXISTS (
+		          SELECT 1 FROM documentos e
+		          WHERE e.asignatura_id = d.asignatura_id AND e.tipo = 'esquema' AND e.codigo = d.codigo AND TRIM(e.markdown) != ''
+		        ) AS need_esq,
+		        NOT EXISTS (
+		          SELECT 1 FROM test_bancos b
+		          JOIN test_preguntas p ON p.banco_id = b.id AND p.activa = 1
+		          WHERE b.asignatura_id = d.asignatura_id AND b.codigo = d.codigo
+		        ) AS need_test
+		 FROM documentos d
+		 JOIN asignaturas a ON a.id = d.asignatura_id
+		 WHERE d.tipo = 'apunte' AND TRIM(d.markdown) != ''
+		 ORDER BY a.orden ASC, d.codigo ASC`,
+	)
+	if err != nil {
+		return 0, 0, err
+	}
+	var list []candidate
+	for rows.Next() {
+		var c candidate
+		var ne, nt int
+		if err := rows.Scan(&c.slug, &c.codigo, &ne, &nt); err == nil {
+			c.needEsq = ne == 1
+			c.needTest = nt == 1
+			if c.needEsq || c.needTest {
+				list = append(list, c)
+			}
+		}
+	}
+	rows.Close()
+
+	var esqDone, testDone, ops int
+	for _, c := range list {
+		if ctx.Err() != nil || ops >= maxTopics {
+			break
+		}
+		if c.needEsq {
+			if _, err := s.GenerateEsquema(ctx, c.slug, c.codigo, false); err != nil {
+				log.Printf("[ai-sweep] esquema %s/%s error: %v", c.slug, c.codigo, err)
+				// Stop immediately if no providers are available / quota exhausted
+				if strings.Contains(err.Error(), "no hay proveedores") {
+					return esqDone, testDone, err
+				}
+			} else {
+				esqDone++
+			}
+			ops++
+			if ops >= maxTopics {
+				break
+			}
+		}
+		if c.needTest && ctx.Err() == nil {
+			if _, err := s.ExpandTestBank(ctx, c.slug, c.codigo, batchSize, "test_missing"); err != nil {
+				log.Printf("[ai-sweep] test %s/%s error: %v", c.slug, c.codigo, err)
+				if strings.Contains(err.Error(), "no hay proveedores") {
+					return esqDone, testDone, err
+				}
+			} else {
+				testDone++
+			}
+			ops++
+		}
+	}
+	return esqDone, testDone, nil
+}
