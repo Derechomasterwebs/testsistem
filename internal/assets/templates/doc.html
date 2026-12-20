@@ -1,18 +1,28 @@
 {{define "content"}}
-<div class="row no-print" style="margin-bottom:12px;">
-  <a href="/">← Volver</a>
-  <span class="badge badge-accent">{{.Doc.AsignaturaName}}</span>
-  <span class="badge">{{.Doc.Tipo}} · {{.Doc.Codigo}}</span>
-  {{if .Completed}}<span class="badge badge-ok">Leído</span>{{else if gt .ReadPct 0}}<span class="badge badge-warn">Progreso: {{.ReadPct}}%</span>{{end}}
-  <div class="spacer"></div>
-  {{if eq .Doc.Tipo "apunte"}}
-    <a class="btn btn-secondary btn-sm" href="/esquemas/{{.Doc.AsignaturaSlug}}/{{.Doc.Codigo}}">Ver esquema</a>
-    <a class="btn btn-secondary btn-sm" href="/tests/{{.Doc.AsignaturaSlug}}/{{.Doc.Codigo}}">Hacer test</a>
-  {{else}}
-    <a class="btn btn-secondary btn-sm" href="/apuntes/{{.Doc.AsignaturaSlug}}/{{.Doc.Codigo}}">Ver apunte</a>
-  {{end}}
-  {{if .User}}<button class="btn btn-secondary btn-sm" id="tm-mark-read" type="button">Marcar leído</button>{{end}}
-  <button class="btn btn-secondary btn-sm" onclick="window.print()">Imprimir</button>
+<div class="card no-print" style="padding:10px 14px;margin-bottom:14px;">
+  <div class="row" style="gap:8px;">
+    <a href="/apuntes/{{.Doc.AsignaturaSlug}}" class="btn btn-secondary btn-sm">← Temas</a>
+    <select aria-label="Asignatura" style="width:auto;max-width:210px;" onchange="if(this.value) location.href='/apuntes/' + encodeURIComponent(this.value);">
+      {{range .Asigs}}
+        <option value="{{.Slug}}" {{if eq .Slug $.Doc.AsignaturaSlug}}selected{{end}}>{{.Label}}</option>
+      {{end}}
+    </select>
+    <select aria-label="Tema" style="flex:1;min-width:180px;max-width:440px;" onchange="if(this.value) location.href='/{{if eq $.Doc.Tipo "esquema"}}esquemas{{else}}apuntes{{end}}/{{$.Doc.AsignaturaSlug}}/' + encodeURIComponent(this.value);">
+      {{range .Temas}}
+        <option value="{{.Codigo}}" {{if eq .Codigo $.Doc.Codigo}}selected{{end}}>{{.Label}}</option>
+      {{end}}
+    </select>
+    <div class="spacer"></div>
+    {{if eq .Doc.Tipo "apunte"}}
+      <a class="btn btn-secondary btn-sm" href="/esquemas/{{.Doc.AsignaturaSlug}}/{{.Doc.Codigo}}">Esquema</a>
+      <a class="btn btn-secondary btn-sm" href="/tests/{{.Doc.AsignaturaSlug}}/{{.Doc.Codigo}}">Test</a>
+    {{else}}
+      <a class="btn btn-secondary btn-sm" href="/apuntes/{{.Doc.AsignaturaSlug}}/{{.Doc.Codigo}}">Apunte</a>
+    {{end}}
+    <button class="btn btn-secondary btn-sm" id="tm-tts-btn" type="button" title="Escuchar con el lector de voz del navegador">🔊</button>
+    {{if .User}}<button class="btn btn-secondary btn-sm" id="tm-mark-read" type="button">{{if .Completed}}Leído ✓{{else}}Marcar leído{{end}}</button>{{end}}
+    <button class="btn btn-secondary btn-sm" onclick="window.print()" title="Imprimir">🖨️</button>
+  </div>
 </div>
 
 {{if and .User (gt .ReadPct 5) (not .Completed)}}
@@ -39,9 +49,40 @@
   <article class="card prose" id="tm-doc-body">
     <h1 style="margin-top:0;">{{.Doc.Titulo}}</h1>
     {{if .Doc.GeneratedAI}}<p><span class="badge badge-warn">Generado automáticamente con IA</span></p>{{end}}
-    {{.HTML}}
+    {{if .Doc.HasContent}}
+      {{.HTML}}
+    {{else}}
+      <p class="muted">Este tema está creado en tu <code>APUNTES_CONFIG</code> pero todavía no tiene contenido Markdown. Puedes pegarlo o subir su <code>.md</code> en <a href="/admin?edit={{.Doc.ID}}">/admin</a>.</p>
+    {{end}}
   </article>
 </div>
+
+<script>
+(function() {
+  // Browser-native TTS (replaces deprecated server MP3 audio)
+  const ttsBtn = document.getElementById("tm-tts-btn");
+  const bodyEl = document.getElementById("tm-doc-body");
+  if (ttsBtn && bodyEl && "speechSynthesis" in window) {
+    let speaking = false;
+    ttsBtn.addEventListener("click", () => {
+      if (speaking) {
+        window.speechSynthesis.cancel();
+        speaking = false;
+        ttsBtn.textContent = "🔊";
+        return;
+      }
+      const utt = new SpeechSynthesisUtterance(bodyEl.innerText);
+      utt.lang = "es-ES";
+      utt.onend = () => { speaking = false; ttsBtn.textContent = "🔊"; };
+      utt.onerror = () => { speaking = false; ttsBtn.textContent = "🔊"; };
+      speaking = true;
+      ttsBtn.textContent = "⏹️";
+      window.speechSynthesis.cancel();
+      window.speechSynthesis.speak(utt);
+    });
+  }
+})();
+</script>
 
 {{if .User}}
 <script>

@@ -18,6 +18,17 @@
 </div>
 
 <section class="card" style="margin-bottom:20px;">
+  <h2 style="margin-top:0;">Estructura de temas (<code>APUNTES_CONFIG</code>)</h2>
+  <p class="muted" style="margin-top:0;">Pega o edita aquí directamente tu declaración <code>const APUNTES_CONFIG = [ ... ];</code>. Al pulsar <strong>Aplicar estructura</strong>, el sistema crea automáticamente los huecos de cada tema (sin borrar el Markdown de los que ya existen) y respeta tu orden exacto.</p>
+  <form method="post" action="/admin/config/apuntes-sync">
+    <textarea class="code" name="apuntes_config" rows="10" placeholder="const APUNTES_CONFIG = [ ... ];">{{.ApuntesConfigJS}}</textarea>
+    <div class="row" style="margin-top:10px;">
+      <button class="btn" type="submit">Aplicar estructura y crear huecos</button>
+    </div>
+  </form>
+</section>
+
+<section class="card" style="margin-bottom:20px;" id="md-editor-section">
   <h2 style="margin-top:0;">1. Editor de Apuntes y Esquemas (.md)</h2>
   <form method="post" action="/admin/doc/save" enctype="multipart/form-data" id="doc-form">
     <input type="hidden" name="orig_doc_id" value="{{.Edit.ID}}">
@@ -241,7 +252,7 @@
     <input type="text" id="doc-filter" placeholder="Filtrar por asignatura, código o título..." style="max-width:280px;">
   </div>
   <table id="docs-table">
-    <thead><tr><th>Asignatura</th><th>Tipo</th><th>Código</th><th>Título</th><th>Acciones</th></tr></thead>
+    <thead><tr><th>Asignatura</th><th>Tipo</th><th>Código</th><th>Título</th><th>Estado</th><th>Acciones</th></tr></thead>
     <tbody>
       {{range .Docs}}
         <tr>
@@ -250,7 +261,17 @@
           <td><code>{{.Codigo}}</code></td>
           <td>{{.Titulo}}</td>
           <td style="white-space:nowrap;">
-            <a class="btn btn-secondary btn-sm" href="/admin?edit={{.ID}}">Editar/Mover</a>
+            {{if .HasContent}}<span class="badge badge-ok">✅ {{.WordCount}} pal.</span>{{else}}<span class="badge badge-warn">⏳ Falta .md</span>{{end}}
+          </td>
+          <td style="white-space:nowrap;">
+            <a class="btn btn-secondary btn-sm" href="/admin?edit={{.ID}}#md-editor-section">Editar/Pegar</a>
+            <form method="post" action="/admin/doc/upload-slot" enctype="multipart/form-data" style="display:inline;">
+              <input type="hidden" name="doc_id" value="{{.ID}}">
+              <label class="btn btn-secondary btn-sm" style="display:inline-flex;margin:0;cursor:pointer;">
+                Subir .md
+                <input type="file" name="md_file" accept=".md,.txt,text/markdown" style="display:none;" onchange="this.form.submit()">
+              </label>
+            </form>
             {{if eq .Tipo "apunte"}}
               <form method="post" action="/admin/ai/esquema" style="display:inline">
                 <input type="hidden" name="asig" value="{{.AsignaturaSlug}}">

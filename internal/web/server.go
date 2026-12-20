@@ -52,7 +52,7 @@ func NewServer(cfg config.Config, database *db.DB, version string) (*Server, err
 		func() string { return s.getCfg().SiteURL },
 	)
 
-	pages := []string{"login.html", "home.html", "doc.html", "search.html", "tests.html", "libro.html", "admin_login.html", "admin.html"}
+	pages := []string{"login.html", "home.html", "temas.html", "doc.html", "search.html", "tests.html", "libro.html", "admin_login.html", "admin.html"}
 	for _, p := range pages {
 		t, err := template.New("layout").ParseFS(assets.FS, "templates/layout.html", "templates/"+p)
 		if err != nil {
@@ -114,12 +114,14 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /auth/status", s.handleAuthStatus)
 	mux.HandleFunc("POST /logout", s.handleLogout)
 
-	// Admin CLI-token auth (public login page, protected panel)
+	// Admin CLI-token auth
 	mux.HandleFunc("GET /admin/login", s.handleAdminLoginPage)
 	mux.HandleFunc("POST /admin/login", s.handleAdminLoginSubmit)
 	mux.HandleFunc("POST /admin/logout", s.handleAdminLogout)
 	mux.HandleFunc("GET /admin", s.requireAdmin(s.handleAdminDashboard))
+	mux.HandleFunc("POST /admin/config/apuntes-sync", s.requireAdmin(s.handleAdminSyncApuntesConfig))
 	mux.HandleFunc("POST /admin/doc/save", s.requireAdmin(s.handleAdminDocSave))
+	mux.HandleFunc("POST /admin/doc/upload-slot", s.requireAdmin(s.handleAdminDocUploadSlot))
 	mux.HandleFunc("POST /admin/doc/delete", s.requireAdmin(s.handleAdminDocDelete))
 	mux.HandleFunc("POST /admin/preview", s.requireAdmin(s.handleAdminPreview))
 	mux.HandleFunc("POST /admin/user/status", s.requireAdmin(s.handleAdminUserStatus))
@@ -135,13 +137,16 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /admin/backup/download", s.requireAdmin(s.handleAdminBackupDownload))
 	mux.HandleFunc("POST /admin/backup/restore", s.requireAdmin(s.handleAdminBackupRestore))
 
-	// Protected study routes
+	// Protected study routes (2-step flow: Elige asignatura -> Elige tema)
 	mux.HandleFunc("GET /{$}", s.requireUser(s.handleHome))
+	mux.HandleFunc("GET /apuntes", s.requireUser(s.handleHome))
+	mux.HandleFunc("GET /apuntes/{asig}", s.requireUser(s.handleAsigTemas))
 	mux.HandleFunc("GET /apuntes/{asig}/{codigo}", s.requireUser(s.handleDoc("apunte")))
 	mux.HandleFunc("GET /esquemas/{asig}/{codigo}", s.requireUser(s.handleDoc("esquema")))
 	mux.HandleFunc("GET /libro/{asig}", s.requireUser(s.handleLibro))
 	mux.HandleFunc("GET /buscar", s.requireUser(s.handleSearch))
-	mux.HandleFunc("GET /tests", s.requireUser(s.handleTestsList))
+	mux.HandleFunc("GET /tests", s.requireUser(s.handleTestsAsignaturas))
+	mux.HandleFunc("GET /tests/{asig}", s.requireUser(s.handleTestsTemas))
 	mux.HandleFunc("GET /tests/{asig}/{codigo}", s.requireUser(s.handleTestRunner))
 
 	// JSON API
@@ -215,7 +220,6 @@ func (s *Server) requireUser(next http.HandlerFunc) http.HandlerFunc {
 				return
 			}
 		}
-		// Allow authenticated admins to preview study pages directly
 		if _, ok := s.isAdminAuthenticated(r); ok {
 			next(w, r)
 			return
@@ -365,61 +369,141 @@ type temaSummary struct {
 	AsignaturaSlug string
 	Codigo         string
 	Titulo         string
+	HasContent     bool
 	HasEsquema     bool
 	HasTest        bool
+	ReadPct        int
+	Completed      bool
 }
 
-type asigView struct {
-	Slug   string
-	Nombre string
-	Temas  []temaSummary
+type asigCard struct {
+	Slug      string
+	Nombre    string
+	Temas     int
+	ConTexto  int
+	Esquemas  int
+	Tests     int
+	Leidos    int
+	PctLeidos int
 }
 
+// handleHome shows the clean Portal Hub + "Elige asignatura" step.
 func (s *Server) handleHome(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
+	u := s.currentUser(r)
+	userID := int64(0)
+	if u != nil {
+		userID = u.ID
+	}
+
+	var totalApuntes, totalEsquemas, totalPreguntas int
+	_ = s.db.SQL().QueryRowContext(ctx, `SELECT COUNT(*) FROM documentos WHERE tipo='apunte' AND TRIM(markdown) != ''`).Scan(&totalApuntes)
+	_ = s.db.SQL().QueryRowContext(ctx, `SELECT COUNT(*) FROM documentos WHERE tipo='esquema' AND TRIM(markdown) != ''`).Scan(&totalEsquemas)
+	_ = s.db.SQL().QueryRowContext(ctx, `SELECT COUNT(*) FROM test_preguntas WHERE activa=1`).Scan(&totalPreguntas)
+
 	rows, err := s.db.SQL().QueryContext(
 		ctx,
-		`SELECT a.slug, a.nombre, d.codigo, d.titulo,
-		        EXISTS(SELECT 1 FROM documentos e WHERE e.asignatura_id = a.id AND e.tipo = 'esquema' AND e.codigo = d.codigo),
-		        EXISTS(SELECT 1 FROM test_bancos b WHERE b.asignatura_id = a.id AND b.codigo = d.codigo)
-		 FROM documentos d
-		 JOIN asignaturas a ON a.id = d.asignatura_id
-		 WHERE d.tipo = 'apunte' AND a.visible = 1
-		 ORDER BY a.orden ASC, a.nombre ASC, d.codigo ASC`,
+		`SELECT a.slug, a.nombre,
+		        (SELECT COUNT(*) FROM documentos d WHERE d.asignatura_id = a.id AND d.tipo = 'apunte'),
+		        (SELECT COUNT(*) FROM documentos d WHERE d.asignatura_id = a.id AND d.tipo = 'apunte' AND TRIM(d.markdown) != ''),
+		        (SELECT COUNT(*) FROM documentos d WHERE d.asignatura_id = a.id AND d.tipo = 'esquema' AND TRIM(d.markdown) != ''),
+		        (SELECT COUNT(*) FROM test_bancos b WHERE b.asignatura_id = a.id),
+		        (SELECT COUNT(*) FROM user_read_progress rp
+		         JOIN documentos d ON d.id = rp.documento_id
+		         WHERE rp.user_id = ? AND rp.completed = 1 AND d.asignatura_id = a.id AND d.tipo = 'apunte')
+		 FROM asignaturas a
+		 WHERE a.visible = 1
+		 ORDER BY a.orden ASC, a.nombre ASC`,
+		userID,
 	)
-	var list []asigView
-	idx := make(map[string]int)
+	var cards []asigCard
 	if err == nil {
 		defer rows.Close()
 		for rows.Next() {
-			var slug, nombre, codigo, titulo string
-			var hasEsq, hasTest int
-			if err := rows.Scan(&slug, &nombre, &codigo, &titulo, &hasEsq, &hasTest); err != nil {
+			var c asigCard
+			if err := rows.Scan(&c.Slug, &c.Nombre, &c.Temas, &c.ConTexto, &c.Esquemas, &c.Tests, &c.Leidos); err != nil {
 				continue
 			}
-			pos, ok := idx[slug]
-			if !ok {
-				pos = len(list)
-				idx[slug] = pos
-				list = append(list, asigView{Slug: slug, Nombre: nombre})
+			if c.Temas > 0 {
+				c.PctLeidos = (c.Leidos * 100) / c.Temas
 			}
-			list[pos].Temas = append(list[pos].Temas, temaSummary{
-				AsignaturaSlug: slug,
-				Codigo:         codigo,
-				Titulo:         titulo,
-				HasEsquema:     hasEsq == 1,
-				HasTest:        hasTest == 1,
-			})
+			cards = append(cards, c)
 		}
 	}
+
 	s.render(w, "home.html", struct {
 		baseData
-		Asignaturas []asigView
-		SlugOf      func(string) string
+		Asignaturas    []asigCard
+		TotalAsigs     int
+		TotalApuntes   int
+		TotalEsquemas  int
+		TotalPreguntas int
 	}{
-		baseData:    baseData{Title: "Apuntes", User: s.currentUser(r)},
-		Asignaturas: list,
-		SlugOf:      func(v string) string { return v },
+		baseData:       baseData{Title: "Portal", User: u},
+		Asignaturas:    cards,
+		TotalAsigs:     len(cards),
+		TotalApuntes:   totalApuntes,
+		TotalEsquemas:  totalEsquemas,
+		TotalPreguntas: totalPreguntas,
+	}, http.StatusOK)
+}
+
+// handleAsigTemas shows step 2: "Elige tema" for the selected asignatura.
+func (s *Server) handleAsigTemas(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	slug := r.PathValue("asig")
+	var asigName string
+	if err := s.db.SQL().QueryRowContext(ctx, `SELECT nombre FROM asignaturas WHERE slug = ?`, slug).Scan(&asigName); err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	u := s.currentUser(r)
+	userID := int64(0)
+	if u != nil {
+		userID = u.ID
+	}
+
+	rows, err := s.db.SQL().QueryContext(
+		ctx,
+		`SELECT d.codigo, d.titulo, (TRIM(d.markdown) != ''),
+		        EXISTS(SELECT 1 FROM documentos e WHERE e.asignatura_id = a.id AND e.tipo = 'esquema' AND e.codigo = d.codigo AND TRIM(e.markdown) != ''),
+		        EXISTS(SELECT 1 FROM test_bancos b WHERE b.asignatura_id = a.id AND b.codigo = d.codigo),
+		        COALESCE((SELECT rp.scroll_pct FROM user_read_progress rp WHERE rp.user_id = ? AND rp.documento_id = d.id), 0),
+		        COALESCE((SELECT rp.completed FROM user_read_progress rp WHERE rp.user_id = ? AND rp.documento_id = d.id), 0)
+		 FROM documentos d
+		 JOIN asignaturas a ON a.id = d.asignatura_id
+		 WHERE a.slug = ? AND d.tipo = 'apunte'
+		 ORDER BY d.codigo ASC`,
+		userID, userID, slug,
+	)
+	var temas []temaSummary
+	if err == nil {
+		defer rows.Close()
+		for rows.Next() {
+			var t temaSummary
+			var hasC, hasE, hasT, comp int
+			if err := rows.Scan(&t.Codigo, &t.Titulo, &hasC, &hasE, &hasT, &t.ReadPct, &comp); err != nil {
+				continue
+			}
+			t.AsignaturaSlug = slug
+			t.HasContent = hasC == 1
+			t.HasEsquema = hasE == 1
+			t.HasTest = hasT == 1
+			t.Completed = comp == 1
+			temas = append(temas, t)
+		}
+	}
+
+	s.render(w, "temas.html", struct {
+		baseData
+		Slug   string
+		Nombre string
+		Temas  []temaSummary
+	}{
+		baseData: baseData{Title: asigName, User: u},
+		Slug:     slug,
+		Nombre:   asigName,
+		Temas:    temas,
 	}, http.StatusOK)
 }
 
@@ -431,20 +515,29 @@ type docView struct {
 	Codigo         string
 	Titulo         string
 	Markdown       string
+	HasContent     bool
+	WordCount      int
 	HTML           template.HTML
 	TOC            []content.TOCItem
 	GeneratedAI    bool
 }
 
+type switcherOption struct {
+	Slug   string
+	Codigo string
+	Label  string
+}
+
 func (s *Server) handleDoc(tipo string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		ctx := r.Context()
 		asig := r.PathValue("asig")
 		codigo := r.PathValue("codigo")
 		var d docView
 		var htmlStr, tocJSON string
 		var genAI int
 		err := s.db.SQL().QueryRowContext(
-			r.Context(),
+			ctx,
 			`SELECT d.id, a.slug, a.nombre, d.tipo, d.codigo, d.titulo, d.markdown, d.html_cache, d.toc_json, d.generated_ai
 			 FROM documentos d
 			 JOIN asignaturas a ON a.id = d.asignatura_id
@@ -456,9 +549,37 @@ func (s *Server) handleDoc(tipo string) http.HandlerFunc {
 			return
 		}
 		d.GeneratedAI = genAI == 1
+		d.HasContent = strings.TrimSpace(d.Markdown) != ""
 		htmlStr = content.LinkifyLegalCitations(htmlStr, s.getCfg().LeyesAPIURL)
 		d.HTML = template.HTML(htmlStr)
 		_ = json.Unmarshal([]byte(tocJSON), &d.TOC)
+
+		// Load subjects & sibling topics for quick header dropdowns (like legacy apuntes.html)
+		var asigs []switcherOption
+		if ar, err := s.db.SQL().QueryContext(ctx, `SELECT slug, nombre FROM asignaturas WHERE visible = 1 ORDER BY orden ASC, nombre ASC`); err == nil {
+			for ar.Next() {
+				var o switcherOption
+				if err := ar.Scan(&o.Slug, &o.Label); err == nil {
+					asigs = append(asigs, o)
+				}
+			}
+			ar.Close()
+		}
+		var temas []switcherOption
+		if tr, err := s.db.SQL().QueryContext(
+			ctx,
+			`SELECT d.codigo, d.titulo FROM documentos d JOIN asignaturas a ON a.id = d.asignatura_id
+			 WHERE a.slug = ? AND d.tipo = ? ORDER BY d.codigo ASC`,
+			asig, tipo,
+		); err == nil {
+			for tr.Next() {
+				var o switcherOption
+				if err := tr.Scan(&o.Codigo, &o.Label); err == nil {
+					temas = append(temas, o)
+				}
+			}
+			tr.Close()
+		}
 
 		var readPct int
 		var lastAnchor string
@@ -467,7 +588,7 @@ func (s *Server) handleDoc(tipo string) http.HandlerFunc {
 		if u != nil {
 			var comp int
 			_ = s.db.SQL().QueryRowContext(
-				r.Context(),
+				ctx,
 				`SELECT scroll_pct, last_anchor, completed FROM user_read_progress WHERE user_id = ? AND documento_id = ?`,
 				u.ID, d.ID,
 			).Scan(&readPct, &lastAnchor, &comp)
@@ -479,6 +600,8 @@ func (s *Server) handleDoc(tipo string) http.HandlerFunc {
 			Doc        docView
 			HTML       template.HTML
 			TOC        []content.TOCItem
+			Asigs      []switcherOption
+			Temas      []switcherOption
 			ReadPct    int
 			LastAnchor string
 			Completed  bool
@@ -487,6 +610,8 @@ func (s *Server) handleDoc(tipo string) http.HandlerFunc {
 			Doc:        d,
 			HTML:       d.HTML,
 			TOC:        d.TOC,
+			Asigs:      asigs,
+			Temas:      temas,
 			ReadPct:    readPct,
 			LastAnchor: lastAnchor,
 			Completed:  completed,
@@ -506,7 +631,7 @@ func (s *Server) handleLibro(w http.ResponseWriter, r *http.Request) {
 		`SELECT d.titulo, d.html_cache
 		 FROM documentos d
 		 JOIN asignaturas a ON a.id = d.asignatura_id
-		 WHERE a.slug = ? AND d.tipo = 'apunte'
+		 WHERE a.slug = ? AND d.tipo = 'apunte' AND TRIM(d.markdown) != ''
 		 ORDER BY d.codigo ASC`,
 		asig,
 	)
@@ -516,7 +641,7 @@ func (s *Server) handleLibro(w http.ResponseWriter, r *http.Request) {
 		for rows.Next() {
 			var t, h string
 			if err := rows.Scan(&t, &h); err == nil {
-				docs = append(docs, docView{Titulo: t, HTML: template.HTML(h)})
+				docs = append(docs, docView{Titulo: t, HTML: template.HTML(content.LinkifyLegalCitations(h, s.getCfg().LeyesAPIURL))})
 			}
 		}
 	}

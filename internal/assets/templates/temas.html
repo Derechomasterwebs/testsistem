@@ -1,0 +1,41 @@
+{{define "content"}}
+<div class="row" style="margin-bottom:14px;">
+  <a href="/">← Elegir asignatura</a>
+  <div class="spacer"></div>
+  <a class="btn btn-secondary btn-sm" href="/tests/{{.Slug}}">Tests de esta asignatura</a>
+  <a class="btn btn-secondary btn-sm" href="/libro/{{.Slug}}">Modo libro</a>
+</div>
+
+<div class="card" style="margin-bottom:18px;">
+  <h1 style="margin:0 0 4px;">{{.Nombre}}</h1>
+  <p class="muted" style="margin:0;">Elige tema para abrir el apunte, su esquema o su test.</p>
+</div>
+
+<div style="display:flex;flex-direction:column;gap:10px;">
+  {{range .Temas}}
+    <div class="card" style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:14px 18px;">
+      <div style="flex:1;min-width:220px;">
+        <div class="row" style="gap:6px;margin-bottom:4px;">
+          <span class="badge"><code>{{.Codigo}}</code></span>
+          {{if .Completed}}
+            <span class="badge badge-ok">Leído</span>
+          {{else if gt .ReadPct 0}}
+            <span class="badge badge-warn">{{.ReadPct}}%</span>
+          {{end}}
+          {{if not .HasContent}}<span class="badge badge-bad">Pendiente de contenido</span>{{end}}
+        </div>
+        {{if .HasContent}}
+          <a href="/apuntes/{{.AsignaturaSlug}}/{{.Codigo}}" style="font-weight:600;color:var(--text);font-size:0.98rem;">{{.Titulo}}</a>
+        {{else}}
+          <span style="font-weight:600;color:var(--muted);font-size:0.98rem;">{{.Titulo}}</span>
+        {{end}}
+      </div>
+      <div class="row" style="gap:6px;">
+        {{if .HasContent}}<a class="btn btn-sm" href="/apuntes/{{.AsignaturaSlug}}/{{.Codigo}}">Leer</a>{{end}}
+        {{if .HasEsquema}}<a class="btn btn-secondary btn-sm" href="/esquemas/{{.AsignaturaSlug}}/{{.Codigo}}">Esquema</a>{{end}}
+        {{if .HasTest}}<a class="btn btn-secondary btn-sm" href="/tests/{{.AsignaturaSlug}}/{{.Codigo}}">Test</a>{{end}}
+      </div>
+    </div>
+  {{end}}
+</div>
+{{end}}

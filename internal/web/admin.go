@@ -104,7 +104,7 @@ func (s *Server) handleAdminDashboard(w http.ResponseWriter, r *http.Request) {
 
 	rows, _ := s.db.SQL().QueryContext(
 		ctx,
-		`SELECT d.id, a.slug, a.nombre, d.tipo, d.codigo, d.titulo
+		`SELECT d.id, a.slug, a.nombre, d.tipo, d.codigo, d.titulo, d.markdown
 		 FROM documentos d JOIN asignaturas a ON a.id = d.asignatura_id
 		 ORDER BY a.orden ASC, a.slug ASC, d.tipo ASC, d.codigo ASC`,
 	)
@@ -112,7 +112,12 @@ func (s *Server) handleAdminDashboard(w http.ResponseWriter, r *http.Request) {
 	if rows != nil {
 		for rows.Next() {
 			var d docView
-			if err := rows.Scan(&d.ID, &d.AsignaturaSlug, &d.AsignaturaName, &d.Tipo, &d.Codigo, &d.Titulo); err == nil {
+			var md string
+			if err := rows.Scan(&d.ID, &d.AsignaturaSlug, &d.AsignaturaName, &d.Tipo, &d.Codigo, &d.Titulo, &md); err == nil {
+				d.HasContent = strings.TrimSpace(md) != ""
+				if d.HasContent {
+					d.WordCount = len(strings.Fields(md))
+				}
 				docs = append(docs, d)
 			}
 		}
@@ -132,29 +137,32 @@ func (s *Server) handleAdminDashboard(w http.ResponseWriter, r *http.Request) {
 	users, _ := s.users.ListUsers(ctx)
 	providers, _ := s.ai.ListProviders(ctx)
 	jobs, _ := s.ai.ListJobs(ctx, 20)
+	apuntesConfigJS := importer.ExportApuntesConfigJS(ctx, s.db)
 
 	s.render(w, "admin.html", struct {
 		baseData
-		Flash     string
-		Error     string
-		Stats     any
-		Edit      docView
-		Docs      []docView
-		Users     []auth.User
-		Cfg       config.Config
-		Providers []ai.Provider
-		Jobs      []ai.Job
+		Flash           string
+		Error           string
+		Stats           any
+		Edit            docView
+		Docs            []docView
+		ApuntesConfigJS string
+		Users           []auth.User
+		Cfg             config.Config
+		Providers       []ai.Provider
+		Jobs            []ai.Job
 	}{
-		baseData:  baseData{Title: "Panel Admin", User: s.currentUser(r)},
-		Flash:     r.URL.Query().Get("msg"),
-		Error:     r.URL.Query().Get("err"),
-		Stats:     stats,
-		Edit:      edit,
-		Docs:      docs,
-		Users:     users,
-		Cfg:       s.getCfg(),
-		Providers: providers,
-		Jobs:      jobs,
+		baseData:        baseData{Title: "Panel Admin", User: s.currentUser(r)},
+		Flash:           r.URL.Query().Get("msg"),
+		Error:           r.URL.Query().Get("err"),
+		Stats:           stats,
+		Edit:            edit,
+		Docs:            docs,
+		ApuntesConfigJS: apuntesConfigJS,
+		Users:           users,
+		Cfg:             s.getCfg(),
+		Providers:       providers,
+		Jobs:            jobs,
 	}, http.StatusOK)
 }
 
@@ -321,6 +329,69 @@ func (s *Server) handleAdminPreview(w http.ResponseWriter, r *http.Request) {
 	htmlOut = content.LinkifyLegalCitations(htmlOut, s.getCfg().LeyesAPIURL)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	_, _ = io.WriteString(w, htmlOut)
+}
+
+func (s *Server) handleAdminSyncApuntesConfig(w http.ResponseWriter, r *http.Request) {
+	raw := r.FormValue("apuntes_config")
+	stats, err := importer.SyncApuntesConfig(r.Context(), s.db, raw)
+	if err != nil {
+		http.Redirect(w, r, "/admin?err="+url.QueryEscape(err.Error()), http.StatusSeeOther)
+		return
+	}
+	msg := fmt.Sprintf("Estructura aplicada: %d asignaturas, %d temas (%d huecos nuevos, %d existentes conservados).",
+		stats.Asignaturas, stats.TemasTotal, stats.Creados, stats.Actualizados)
+	http.Redirect(w, r, "/admin?msg="+url.QueryEscape(msg), http.StatusSeeOther)
+}
+
+func (s *Server) handleAdminDocUploadSlot(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	if err := r.ParseMultipartForm(8 << 20); err != nil {
+		http.Redirect(w, r, "/admin?err="+url.QueryEscape("Error leyendo archivo"), http.StatusSeeOther)
+		return
+	}
+	docID, _ := strconv.ParseInt(r.FormValue("doc_id"), 10, 64)
+	if docID <= 0 {
+		http.Redirect(w, r, "/admin?err="+url.QueryEscape("ID de tema inválido"), http.StatusSeeOther)
+		return
+	}
+	f, _, err := r.FormFile("md_file")
+	if err != nil {
+		http.Redirect(w, r, "/admin?err="+url.QueryEscape("Selecciona un archivo .md"), http.StatusSeeOther)
+		return
+	}
+	defer f.Close()
+	b, err := io.ReadAll(io.LimitReader(f, 5<<20))
+	if err != nil {
+		http.Redirect(w, r, "/admin?err="+url.QueryEscape("Error leyendo .md"), http.StatusSeeOther)
+		return
+	}
+	md := string(b)
+	htmlOut, tocJSON, hash, err := content.RenderMarkdown(md)
+	if err != nil {
+		http.Redirect(w, r, "/admin?err="+url.QueryEscape(err.Error()), http.StatusSeeOther)
+		return
+	}
+	var titulo, slug, tipo, codigo string
+	err = s.db.SQL().QueryRowContext(
+		ctx,
+		`SELECT d.titulo, a.slug, d.tipo, d.codigo FROM documentos d JOIN asignaturas a ON a.id = d.asignatura_id WHERE d.id = ?`,
+		docID,
+	).Scan(&titulo, &slug, &tipo, &codigo)
+	if err != nil {
+		http.Redirect(w, r, "/admin?err="+url.QueryEscape("Tema no encontrado"), http.StatusSeeOther)
+		return
+	}
+	now := time.Now().UTC().Format(time.RFC3339)
+	_ = s.db.WithWriteLock(func() error {
+		_, e := s.db.SQL().ExecContext(
+			ctx,
+			`UPDATE documentos SET estado='publicado', markdown=?, html_cache=?, toc_json=?, content_hash=?, version=version+1, updated_at=?, updated_by='admin' WHERE id=?`,
+			md, htmlOut, tocJSON, hash, now, docID,
+		)
+		return e
+	})
+	_ = search.ReindexDoc(ctx, s.db, docID, titulo, md, slug, tipo, codigo)
+	http.Redirect(w, r, "/admin?msg="+url.QueryEscape("Archivo .md cargado en "+slug+"/"+codigo), http.StatusSeeOther)
 }
 
 func (s *Server) handleAdminUserStatus(w http.ResponseWriter, r *http.Request) {

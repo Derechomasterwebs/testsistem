@@ -1,40 +1,46 @@
 {{define "content"}}
-<div class="row" style="margin-bottom:18px;">
-  <div>
-    <h1 style="margin:0;">Apuntes y Esquemas</h1>
-    <p class="muted" style="margin:4px 0 0;">Renderizado ligero en servidor · Búsqueda FTS5 · Acceso privado con Telegram</p>
-  </div>
-  <div class="spacer"></div>
-  <form action="/buscar" method="get" class="row">
-    <input type="text" name="q" placeholder="Buscar en apuntes..." style="width:220px;">
-    <button class="btn btn-sm" type="submit">Buscar</button>
+<div class="card" style="text-align:center;padding:34px 24px;margin-bottom:24px;border-top:4px solid var(--accent);">
+  <h1 style="margin:0 0 6px;font-size:1.85rem;">Portal de Estudio</h1>
+  <p class="muted" style="margin:0 0 20px;">Elige una asignatura para leer apuntes y esquemas, o busca cualquier concepto.</p>
+
+  <form action="/buscar" method="get" class="row" style="max-width:600px;margin:0 auto 18px;">
+    <input type="text" name="q" placeholder="Buscar en todos los apuntes y esquemas..." style="flex:1;min-width:200px;">
+    <button class="btn" type="submit">Buscar</button>
   </form>
+
+  <div class="row" style="justify-content:center;gap:8px;padding-top:12px;border-top:1px solid var(--border);">
+    <span class="badge badge-accent">{{.TotalAsigs}} asignaturas</span>
+    <span class="badge">{{.TotalApuntes}} apuntes</span>
+    <span class="badge badge-ok">{{.TotalEsquemas}} esquemas</span>
+    <span class="badge badge-warn">{{.TotalPreguntas}} preguntas</span>
+  </div>
+</div>
+
+<div class="row" style="margin-bottom:14px;">
+  <h2 style="margin:0;font-size:1.25rem;">Elige asignatura</h2>
+  <div class="spacer"></div>
+  <a class="btn btn-secondary btn-sm" href="/tests">Ir a Tests →</a>
 </div>
 
 {{if not .Asignaturas}}
   <div class="card">
-    <p>Todavía no hay apuntes cargados. Puedes importarlos desde GitHub en <a href="/admin">/admin</a> o ejecutando:</p>
-    <pre style="background:#0f172a;color:#f1f5f9;padding:12px;border-radius:8px;overflow-x:auto;">sudo testserver import-github --repo Derechomasterwebs/tests</pre>
+    <p>Todavía no hay asignaturas cargadas. Declara tu <code>APUNTES_CONFIG</code> en <a href="/admin">/admin</a> o importa desde GitHub.</p>
   </div>
 {{else}}
   <div class="grid">
     {{range .Asignaturas}}
-      <section class="card">
-        <div class="row" style="margin-bottom:10px;">
-          <h2 style="margin:0;font-size:1.15rem;">{{.Nombre}}</h2>
-          <div class="spacer"></div>
-          <a class="badge badge-accent" href="/libro/{{.Slug}}">Modo libro</a>
+      <a href="/apuntes/{{.Slug}}" class="card" style="display:flex;flex-direction:column;gap:10px;color:inherit;text-decoration:none;transition:border-color 0.15s;">
+        <h3 style="margin:0;font-size:1.15rem;color:var(--accent);">{{.Nombre}}</h3>
+        <div class="row" style="gap:6px;">
+          <span class="badge">{{.ConTexto}}/{{.Temas}} apuntes</span>
+          {{if gt .Esquemas 0}}<span class="badge badge-ok">{{.Esquemas}} esquemas</span>{{end}}
+          {{if gt .Tests 0}}<span class="badge badge-warn">{{.Tests}} tests</span>{{end}}
         </div>
-        {{range .Temas}}
-          <div style="padding:7px 0;border-top:1px solid var(--border);display:flex;gap:8px;align-items:baseline;justify-content:space-between;">
-            <a href="/apuntes/{{$.SlugOf .AsignaturaSlug}}/{{.Codigo}}" style="font-size:0.9rem;">{{.Titulo}}</a>
-            <span style="white-space:nowrap;">
-              {{if .HasEsquema}}<a class="badge badge-ok" href="/esquemas/{{.AsignaturaSlug}}/{{.Codigo}}">Esquema</a>{{end}}
-              {{if .HasTest}}<a class="badge badge-warn" href="/tests/{{.AsignaturaSlug}}/{{.Codigo}}">Test</a>{{end}}
-            </span>
-          </div>
-        {{end}}
-      </section>
+        <div style="background:var(--surface-2);border-radius:999px;height:7px;overflow:hidden;">
+          <div style="background:var(--ok);height:100%;width:{{.PctLeidos}}%;"></div>
+        </div>
+        <span class="muted" style="font-size:0.8rem;">{{.Leidos}}/{{.Temas}} leídos ({{.PctLeidos}}%) · Ver temas →</span>
+      </a>
     {{end}}
   </div>
 {{end}}

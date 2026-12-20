@@ -1,23 +1,59 @@
 {{define "content"}}
-{{if not .Bank}}
-  <h1 style="margin-top:0;">Bancos de Tests</h1>
-  <p class="muted">El servidor recuerda tus preguntas respondidas, tu porcentaje de aciertos y, si la auto-expansión IA está activa, genera nuevas cuando completas casi todo el banco.</p>
-  <div class="grid">
+{{if eq .Step "asigs"}}
+  <div class="card" style="margin-bottom:18px;">
+    <h1 style="margin:0 0 4px;">Tests — Elige asignatura</h1>
+    <p class="muted" style="margin:0;">El servidor recuerda tus preguntas respondidas y tu porcentaje de aciertos.</p>
+  </div>
+  {{if not .Asigs}}
+    <div class="card"><p class="muted">Todavía no hay bancos de test cargados.</p></div>
+  {{else}}
+    <div class="grid">
+      {{range .Asigs}}
+        <a href="/tests/{{.Slug}}" class="card" style="display:flex;flex-direction:column;gap:8px;color:inherit;text-decoration:none;">
+          <h3 style="margin:0;color:var(--accent);">{{.Nombre}}</h3>
+          <div class="row" style="gap:6px;">
+            <span class="badge">{{.Bancos}} temas</span>
+            <span class="badge">{{.Total}} preguntas</span>
+            {{if gt .Answered 0}}<span class="badge badge-ok">{{.AccuracyPct}}% aciertos</span>{{end}}
+          </div>
+          <span class="muted" style="font-size:0.84rem;">{{.Answered}}/{{.Total}} respondidas · Elegir tema →</span>
+        </a>
+      {{end}}
+    </div>
+  {{end}}
+
+{{else if eq .Step "temas"}}
+  <div class="row" style="margin-bottom:14px;">
+    <a href="/tests">← Elegir asignatura</a>
+    <div class="spacer"></div>
+    <a class="btn btn-secondary btn-sm" href="/apuntes/{{.AsigSlug}}">Ver apuntes de {{.AsigName}}</a>
+  </div>
+  <div class="card" style="margin-bottom:18px;">
+    <h1 style="margin:0 0 4px;">Tests — {{.AsigName}}</h1>
+    <p class="muted" style="margin:0;">Elige tema para empezar (todas las preguntas o solo falladas / sin hacer).</p>
+  </div>
+  <div style="display:flex;flex-direction:column;gap:10px;">
     {{range .Banks}}
-      <div class="card">
-        <span class="badge badge-accent">{{.AsignaturaName}}</span>
-        <h3 style="margin:8px 0 6px;">{{.Titulo}}</h3>
-        <p class="muted" style="margin:0 0 12px;">{{.Total}} preguntas · {{.Answered}} hechas{{if gt .Answered 0}} · <strong>{{.AccuracyPct}}% aciertos</strong>{{end}}</p>
-        <div class="row">
+      <div class="card" style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:14px 18px;">
+        <div>
+          <div class="row" style="gap:6px;margin-bottom:4px;">
+            <span class="badge"><code>{{.Codigo}}</code></span>
+            <span class="badge">{{.Answered}}/{{.Total}} hechas</span>
+            {{if gt .Answered 0}}<span class="badge badge-ok">{{.AccuracyPct}}% aciertos</span>{{end}}
+          </div>
+          <strong>{{.Titulo}}</strong>
+        </div>
+        <div class="row" style="gap:6px;">
           <a class="btn btn-sm" href="/tests/{{.AsignaturaSlug}}/{{.Codigo}}">Todas</a>
           <a class="btn btn-secondary btn-sm" href="/tests/{{.AsignaturaSlug}}/{{.Codigo}}?mode=pending">Falladas / sin hacer</a>
         </div>
       </div>
     {{end}}
   </div>
+
 {{else}}
   <div class="row" style="margin-bottom:12px;">
-    <a href="/tests">← Todos los tests</a>
+    <a href="/tests/{{.Bank.AsignaturaSlug}}">← Temas de {{.Bank.AsignaturaName}}</a>
     <span class="badge badge-accent">{{.Bank.AsignaturaName}}</span>
     <span class="badge">{{.Bank.Codigo}}</span>
     {{if eq .Mode "pending"}}<span class="badge badge-warn">Falladas / sin hacer</span>{{end}}

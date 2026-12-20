@@ -21,8 +21,72 @@ type bankSummary struct {
 	AccuracyPct    int
 }
 
-func (s *Server) handleTestsList(w http.ResponseWriter, r *http.Request) {
+type testAsigCard struct {
+	Slug        string
+	Nombre      string
+	Bancos      int
+	Total       int
+	Answered    int
+	AccuracyPct int
+}
+
+// handleTestsAsignaturas renders step 1: "Elige asignatura" for tests.
+func (s *Server) handleTestsAsignaturas(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
+	userID := int64(0)
+	if u := s.currentUser(r); u != nil {
+		userID = u.ID
+	}
+	rows, err := s.db.SQL().QueryContext(
+		ctx,
+		`SELECT a.slug, a.nombre,
+		        COUNT(DISTINCT b.id),
+		        (SELECT COUNT(*) FROM test_preguntas p JOIN test_bancos b2 ON b2.id = p.banco_id WHERE b2.asignatura_id = a.id AND p.activa = 1),
+		        (SELECT COUNT(DISTINCT p.id) FROM test_preguntas p JOIN test_bancos b2 ON b2.id = p.banco_id JOIN user_test_attempts ut ON ut.pregunta_id = p.id WHERE b2.asignatura_id = a.id AND ut.user_id = ?),
+		        COALESCE((SELECT ROUND(100.0 * SUM(ut.is_correct) / COUNT(*)) FROM test_preguntas p JOIN test_bancos b2 ON b2.id = p.banco_id JOIN user_test_attempts ut ON ut.pregunta_id = p.id WHERE b2.asignatura_id = a.id AND ut.user_id = ?), 0)
+		 FROM asignaturas a
+		 JOIN test_bancos b ON b.asignatura_id = a.id
+		 GROUP BY a.id
+		 ORDER BY a.orden ASC, a.nombre ASC`,
+		userID, userID,
+	)
+	var asigs []testAsigCard
+	if err == nil {
+		defer rows.Close()
+		for rows.Next() {
+			var c testAsigCard
+			var acc float64
+			if err := rows.Scan(&c.Slug, &c.Nombre, &c.Bancos, &c.Total, &c.Answered, &acc); err == nil {
+				c.AccuracyPct = int(acc)
+				asigs = append(asigs, c)
+			}
+		}
+	}
+	s.render(w, "tests.html", struct {
+		baseData
+		Step     string
+		Asigs    []testAsigCard
+		AsigSlug string
+		AsigName string
+		Banks    []bankSummary
+		Bank     *bankSummary
+		Mode     string
+	}{
+		baseData: baseData{Title: "Tests — Elige asignatura", User: s.currentUser(r)},
+		Step:     "asigs",
+		Asigs:    asigs,
+	}, http.StatusOK)
+}
+
+// handleTestsTemas renders step 2: "Elige tema" for the selected test subject.
+func (s *Server) handleTestsTemas(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	slug := r.PathValue("asig")
+	var asigName string
+	if err := s.db.SQL().QueryRowContext(ctx, `SELECT nombre FROM asignaturas WHERE slug = ?`, slug).Scan(&asigName); err != nil {
+		http.NotFound(w, r)
+		return
+	}
 	userID := int64(0)
 	if u := s.currentUser(r); u != nil {
 		userID = u.ID
@@ -39,8 +103,9 @@ func (s *Server) handleTestsList(w http.ResponseWriter, r *http.Request) {
 		         WHERE p.banco_id = b.id AND ut.user_id = ?), 0)
 		 FROM test_bancos b
 		 JOIN asignaturas a ON a.id = b.asignatura_id
-		 ORDER BY a.orden ASC, b.codigo ASC`,
-		userID, userID,
+		 WHERE a.slug = ?
+		 ORDER BY b.codigo ASC`,
+		userID, userID, slug,
 	)
 	var banks []bankSummary
 	if err == nil {
@@ -56,11 +121,18 @@ func (s *Server) handleTestsList(w http.ResponseWriter, r *http.Request) {
 	}
 	s.render(w, "tests.html", struct {
 		baseData
-		Banks []bankSummary
-		Bank  *bankSummary
-		Mode  string
+		Step     string
+		Asigs    []testAsigCard
+		AsigSlug string
+		AsigName string
+		Banks    []bankSummary
+		Bank     *bankSummary
+		Mode     string
 	}{
-		baseData: baseData{Title: "Tests", User: s.currentUser(r)},
+		baseData: baseData{Title: "Tests — " + asigName, User: s.currentUser(r)},
+		Step:     "temas",
+		AsigSlug: slug,
+		AsigName: asigName,
 		Banks:    banks,
 	}, http.StatusOK)
 }
@@ -83,11 +155,18 @@ func (s *Server) handleTestRunner(w http.ResponseWriter, r *http.Request) {
 	}
 	s.render(w, "tests.html", struct {
 		baseData
-		Banks []bankSummary
-		Bank  *bankSummary
-		Mode  string
+		Step     string
+		Asigs    []testAsigCard
+		AsigSlug string
+		AsigName string
+		Banks    []bankSummary
+		Bank     *bankSummary
+		Mode     string
 	}{
 		baseData: baseData{Title: b.Titulo, User: s.currentUser(r)},
+		Step:     "runner",
+		AsigSlug: asig,
+		AsigName: b.AsignaturaName,
 		Bank:     &b,
 		Mode:     r.URL.Query().Get("mode"),
 	}, http.StatusOK)
