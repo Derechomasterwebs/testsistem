@@ -3,6 +3,7 @@ package web
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"html/template"
 	"io/fs"
 	"log"
@@ -637,6 +638,8 @@ func (s *Server) handleDoc(tipo string) http.HandlerFunc {
 			completed = comp == 1
 		}
 
+		printSiteURL, printWho, printWhen, printWhat := s.printMeta(r, fmt.Sprintf("%s · %s (%s)", d.AsignaturaName, d.Codigo, d.Tipo))
+
 		s.render(w, "doc.html", struct {
 			baseData
 			Doc          docView
@@ -650,6 +653,10 @@ func (s *Server) handleDoc(tipo string) http.HandlerFunc {
 			CiteCount    int
 			HasLeadingH1 bool
 			LeyesAPIURL  string
+			PrintSiteURL string
+			PrintWho     string
+			PrintWhen    string
+			PrintWhat    string
 		}{
 			baseData:     baseData{Title: d.Titulo, User: u, Version: s.version, IsReader: true},
 			Doc:          d,
@@ -663,8 +670,29 @@ func (s *Server) handleDoc(tipo string) http.HandlerFunc {
 			CiteCount:    citeCount,
 			HasLeadingH1: hasLeadingH1,
 			LeyesAPIURL:  s.getCfg().LeyesAPIURL,
+			PrintSiteURL: printSiteURL,
+			PrintWho:     printWho,
+			PrintWhen:    printWhen,
+			PrintWhat:    printWhat,
 		}, http.StatusOK)
 	}
+}
+
+func (s *Server) printMeta(r *http.Request, what string) (siteURL, who, when, item string) {
+	siteURL = s.getCfg().SiteURL
+	if u := s.currentUser(r); u != nil {
+		if u.Username != "" {
+			who = fmt.Sprintf("%s (@%s · TG %d)", u.DisplayName(), u.Username, u.TelegramID)
+		} else {
+			who = fmt.Sprintf("%s (TG %d)", u.DisplayName(), u.TelegramID)
+		}
+	} else if _, ok := s.isAdminAuthenticated(r); ok {
+		who = "admin"
+	} else {
+		who = "invitado"
+	}
+	when = time.Now().Format("02/01/2006 15:04")
+	return siteURL, who, when, what
 }
 
 func (s *Server) handleLibro(w http.ResponseWriter, r *http.Request) {
@@ -676,7 +704,7 @@ func (s *Server) handleLibro(w http.ResponseWriter, r *http.Request) {
 	}
 	rows, err := s.db.SQL().QueryContext(
 		r.Context(),
-		`SELECT d.titulo, d.html_cache
+		`SELECT d.codigo, d.titulo, d.html_cache
 		 FROM documentos d
 		 JOIN asignaturas a ON a.id = d.asignatura_id
 		 WHERE a.slug = ? AND d.tipo = 'apunte' AND TRIM(d.markdown) != ''
@@ -687,20 +715,31 @@ func (s *Server) handleLibro(w http.ResponseWriter, r *http.Request) {
 	if err == nil {
 		defer rows.Close()
 		for rows.Next() {
-			var t, h string
-			if err := rows.Scan(&t, &h); err == nil {
-				docs = append(docs, docView{Titulo: t, HTML: template.HTML(content.LinkifyLegalCitations(h, s.getCfg().LeyesAPIURL))})
+			var c, t, h string
+			if err := rows.Scan(&c, &t, &h); err == nil {
+				docs = append(docs, docView{Codigo: c, Titulo: t, HTML: template.HTML(content.LinkifyLegalCitations(h, s.getCfg().LeyesAPIURL))})
 			}
 		}
 	}
+	printSiteURL, printWho, printWhen, printWhat := s.printMeta(r, "Edición imprimible · "+name)
 	s.render(w, "libro.html", struct {
 		baseData
 		AsignaturaName string
+		AsignaturaSlug string
 		Docs           []docView
+		PrintSiteURL   string
+		PrintWho       string
+		PrintWhen      string
+		PrintWhat      string
 	}{
-		baseData:       baseData{Title: "Libro — " + name, User: s.currentUser(r)},
+		baseData:       baseData{Title: "Libro — " + name, User: s.currentUser(r), Version: s.version},
 		AsignaturaName: name,
+		AsignaturaSlug: asig,
 		Docs:           docs,
+		PrintSiteURL:   printSiteURL,
+		PrintWho:       printWho,
+		PrintWhen:      printWhen,
+		PrintWhat:      printWhat,
 	}, http.StatusOK)
 }
 

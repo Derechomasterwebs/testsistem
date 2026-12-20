@@ -376,4 +376,26 @@ mark { background: #fef08a; color: #0f172a; padding: 0 2px; border-radius: 3px; 
   .reader-shell, .reader-body, .reader-pane { height: auto !important; overflow: visible !important; display: block !important; padding: 0 !important; }
   .reader-sidebar, .reader-topbar { display: none !important; }
   .reader-paper { max-width: none; border: 0; box-shadow: none; padding: 0; }
+  .print-only { display: block !important; }
+}
+.print-only { display: none; }
+.print-doc-meta {
+  display: flex;
+  justify-content: space-between;
+  font-size: 7pt;
+  color: #94a3b8;
+  border-bottom: 0.4pt solid #e2e8f0;
+  padding-bottom: 4pt;
+  margin-bottom: 12pt;
+}
+.print-colophon, .print-chapter-foot {
+  margin-top: 24pt;
+  padding-top: 6pt;
+  border-top: 0.4pt solid #e2e8f0;
+  font-size: 6.5pt;
+  color: #94a3b8;
+  text-align: center;
+}
+@media screen {
+  .print-only { display: none !important; }
 }

@@ -1,12 +1,252 @@
 {{define "content"}}
-<article class="prose">
-  <h1 style="margin-top:0;">Libro: {{.AsignaturaName}}</h1>
-  <p class="muted no-print"><a href="/">← Volver</a> · <button class="btn btn-secondary btn-sm" onclick="window.print()">Imprimir / Guardar PDF</button></p>
+<div class="card no-print" style="margin-bottom:20px;display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;">
+  <div>
+    <a href="/apuntes/{{.AsignaturaSlug}}" class="muted">← Volver a {{.AsignaturaName}}</a>
+    <h2 style="margin:4px 0 0;">Edición imprimible: {{.AsignaturaName}}</h2>
+    <p class="muted" style="margin:2px 0 0;">{{len .Docs}} temas incluidos · Formato editorial A4 listo para PDF o impresión.</p>
+  </div>
+  <button class="btn" type="button" onclick="window.print()">🖨️ Imprimir / Guardar PDF</button>
+</div>
+
+<div class="book-sheet">
+  <!-- Portada editorial (solo visible en impresión y vista de libro) -->
+  <section class="book-cover">
+    <div class="book-cover-rule"></div>
+    <div class="book-cover-kicker">Edición Jurídica · Apuntes Consolidados</div>
+    <h1 class="book-cover-title">{{.AsignaturaName}}</h1>
+    <div class="book-cover-sub">{{len .Docs}} temas · {{.PrintSiteURL}}</div>
+    <div class="book-cover-rule" style="margin:28px auto;"></div>
+    <div class="book-cover-meta">
+      <div>{{.PrintWhen}}</div>
+      <div style="margin-top:4px;opacity:0.75;">{{.PrintWho}}</div>
+    </div>
+  </section>
+
+  <!-- Índice general -->
+  <section class="book-toc">
+    <h2>Índice de contenidos</h2>
+    <ol>
+      {{range .Docs}}
+        <li><a href="#tema-{{.Codigo}}">{{.Titulo}}</a></li>
+      {{end}}
+    </ol>
+  </section>
+
+  <!-- Capítulos -->
   {{range .Docs}}
-    <section style="page-break-before:auto;margin-top:32px;border-top:2px solid var(--border);padding-top:16px;">
+    <section class="book-chapter prose" id="tema-{{.Codigo}}">
+      <div class="print-only print-doc-meta">
+        <span>{{$.AsignaturaName}} · {{.Codigo}}</span>
+        <span>{{$.PrintSiteURL}}</span>
+      </div>
+      <div class="book-chapter-label">Tema {{.Codigo}}</div>
       <h2>{{.Titulo}}</h2>
       {{.HTML}}
+      <div class="print-only print-chapter-foot">
+        {{$.PrintSiteURL}} · {{.Codigo}} · {{$.PrintWhen}}
+      </div>
     </section>
   {{end}}
-</article>
+
+  <!-- Colofón final discreto -->
+  <footer class="book-colophon print-only">
+    {{.PrintWhat}} · {{.PrintSiteURL}} · Generado el {{.PrintWhen}} · {{.PrintWho}}
+  </footer>
+</div>
+
+<style>
+  .book-sheet {
+    max-width: 840px;
+    margin: 0 auto;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 48px 56px;
+    box-shadow: var(--shadow);
+    font-family: Georgia, "EB Garamond", "Times New Roman", serif;
+  }
+  .book-cover {
+    text-align: center;
+    padding: 64px 20px 56px;
+    border-bottom: 1px solid var(--border);
+    margin-bottom: 36px;
+  }
+  .book-cover-rule {
+    width: 140px;
+    height: 1px;
+    background: #64748b;
+    margin: 0 auto 24px;
+  }
+  .book-cover-kicker {
+    font-size: 0.85rem;
+    text-transform: uppercase;
+    letter-spacing: 0.14em;
+    color: var(--muted);
+    margin-bottom: 14px;
+  }
+  .book-cover-title {
+    font-size: 2.3rem;
+    line-height: 1.2;
+    margin: 0 0 12px;
+    color: var(--heading);
+  }
+  .book-cover-sub {
+    font-size: 1rem;
+    color: var(--muted);
+  }
+  .book-cover-meta {
+    font-size: 0.8rem;
+    color: var(--muted);
+  }
+  .book-toc {
+    padding: 8px 0 28px;
+    border-bottom: 1px solid var(--border);
+    margin-bottom: 32px;
+  }
+  .book-toc h2 {
+    font-size: 1.25rem;
+    margin: 0 0 14px;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--heading);
+  }
+  .book-toc ol {
+    margin: 0;
+    padding-left: 22px;
+    line-height: 1.75;
+  }
+  .book-toc a { color: var(--text); text-decoration: none; }
+  .book-toc a:hover { color: var(--accent); text-decoration: underline; }
+  .book-chapter {
+    margin-top: 32px;
+    padding-top: 16px;
+  }
+  .book-chapter-label {
+    font-size: 0.78rem;
+    text-transform: uppercase;
+    letter-spacing: 0.12em;
+    color: var(--muted);
+    margin-bottom: 4px;
+  }
+  .book-chapter > h2 {
+    margin-top: 0;
+    font-size: 1.5rem;
+    border-bottom: 1px solid var(--border);
+    padding-bottom: 8px;
+  }
+  .book-colophon {
+    margin-top: 32px;
+    padding-top: 10px;
+    border-top: 0.5pt solid #cbd5e1;
+    font-size: 7pt;
+    color: #94a3b8;
+    text-align: center;
+  }
+
+  @media print {
+    @page {
+      size: A4 portrait;
+      margin: 2.3cm 2.1cm 2.3cm 2.1cm;
+    }
+    @page :first {
+      @top-left { content: none; }
+      @top-right { content: none; }
+      @bottom-left { content: none; }
+      @bottom-right { content: none; }
+    }
+    @page :left {
+      margin-left: 2.0cm;
+      margin-right: 2.4cm;
+      @top-left {
+        content: counter(page);
+        font-family: Georgia, "Times New Roman", serif;
+        font-size: 9pt;
+        font-weight: 600;
+        color: #1e293b;
+        border-bottom: 0.5pt solid #94a3b8;
+        padding-bottom: 4pt;
+      }
+      @top-right {
+        content: "{{.AsignaturaName}}";
+        font-family: Georgia, "Times New Roman", serif;
+        font-variant: small-caps;
+        letter-spacing: 0.5pt;
+        font-size: 8.5pt;
+        color: #334155;
+        border-bottom: 0.5pt solid #94a3b8;
+        padding-bottom: 4pt;
+      }
+      @bottom-left {
+        content: "{{.PrintSiteURL}} · {{.PrintWhen}} · {{.PrintWho}}";
+        font-family: Georgia, "Times New Roman", serif;
+        font-size: 6.5pt;
+        color: #94a3b8;
+        border-top: 0.4pt solid #e2e8f0;
+        padding-top: 4pt;
+      }
+    }
+    @page :right {
+      margin-left: 2.4cm;
+      margin-right: 2.0cm;
+      @top-left {
+        content: "{{.PrintSiteURL}}";
+        font-family: Georgia, "Times New Roman", serif;
+        font-style: italic;
+        font-size: 8.5pt;
+        color: #475569;
+        border-bottom: 0.5pt solid #94a3b8;
+        padding-bottom: 4pt;
+      }
+      @top-right {
+        content: counter(page);
+        font-family: Georgia, "Times New Roman", serif;
+        font-size: 9pt;
+        font-weight: 600;
+        color: #1e293b;
+        border-bottom: 0.5pt solid #94a3b8;
+        padding-bottom: 4pt;
+      }
+      @bottom-right {
+        content: "{{.PrintWhat}} · {{.PrintWhen}} · {{.PrintWho}}";
+        font-family: Georgia, "Times New Roman", serif;
+        font-size: 6.5pt;
+        color: #94a3b8;
+        border-top: 0.4pt solid #e2e8f0;
+        padding-top: 4pt;
+      }
+    }
+    body { background: #fff !important; color: #111 !important; }
+    .container { max-width: none !important; padding: 0 !important; }
+    .book-sheet {
+      max-width: none !important;
+      border: 0 !important;
+      box-shadow: none !important;
+      padding: 0 !important;
+      background: #fff !important;
+    }
+    .book-cover {
+      page-break-after: always;
+      border-bottom: 0;
+      padding-top: 22vh;
+      margin-bottom: 0;
+    }
+    .book-toc {
+      page-break-after: always;
+      border-bottom: 0;
+      margin-bottom: 0;
+    }
+    .book-chapter {
+      page-break-before: always;
+      margin-top: 0;
+      padding-top: 0;
+      font-size: 10.5pt;
+      line-height: 1.55;
+      color: #111;
+    }
+    .book-chapter h1, .book-chapter h2, .book-chapter h3 { color: #0f172a !important; break-after: avoid; }
+    .book-chapter a.cite-link { color: #1e293b !important; text-decoration: none !important; }
+    .book-chapter pre { background: #f8fafc !important; color: #0f172a !important; border: 0.5pt solid #cbd5e1 !important; }
+    .book-chapter blockquote { border-left: 2.5pt solid #64748b !important; background: #f8fafc !important; color: #334155 !important; }
+  }
+</style>
 {{end}}

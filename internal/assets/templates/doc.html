@@ -51,6 +51,10 @@
       {{end}}
 
       <article class="reader-paper prose" id="tm-doc-body">
+        <div class="print-only print-doc-meta">
+          <span>{{.Doc.AsignaturaName}}</span>
+          <span>{{.PrintSiteURL}}</span>
+        </div>
         {{if not .HasLeadingH1}}
           <h1>{{.Doc.Titulo}}</h1>
         {{end}}
@@ -60,10 +64,69 @@
         {{else}}
           <p class="muted">Este tema está creado en tu <code>APUNTES_CONFIG</code> pero todavía no tiene contenido Markdown. Puedes pegarlo o subir su <code>.md</code> en <a href="/admin?edit={{.Doc.ID}}">/admin</a>.</p>
         {{end}}
+        <footer class="print-only print-colophon">
+          {{.PrintWhat}} · {{.PrintSiteURL}} · {{.PrintWhen}} · {{.PrintWho}}
+        </footer>
       </article>
     </section>
   </div>
 </div>
+
+<style>
+  @media print {
+    @page {
+      size: A4 portrait;
+      margin: 2cm 1.9cm 2cm 1.9cm;
+      @top-left {
+        content: "{{.Doc.AsignaturaName}}";
+        font-family: Georgia, "Times New Roman", serif;
+        font-size: 7.5pt;
+        font-variant: small-caps;
+        letter-spacing: 0.4pt;
+        color: #64748b;
+        border-bottom: 0.4pt solid #cbd5e1;
+        padding-bottom: 4pt;
+      }
+      @top-right {
+        content: "{{.PrintSiteURL}}";
+        font-family: Georgia, "Times New Roman", serif;
+        font-size: 7pt;
+        color: #94a3b8;
+        border-bottom: 0.4pt solid #cbd5e1;
+        padding-bottom: 4pt;
+      }
+      @bottom-left {
+        content: "{{.PrintWhat}} · {{.PrintWhen}} · {{.PrintWho}}";
+        font-family: Georgia, "Times New Roman", serif;
+        font-size: 6.5pt;
+        color: #94a3b8;
+        border-top: 0.4pt solid #e2e8f0;
+        padding-top: 4pt;
+      }
+      @bottom-right {
+        content: "Pág. " counter(page);
+        font-family: Georgia, "Times New Roman", serif;
+        font-size: 7.5pt;
+        color: #64748b;
+        border-top: 0.4pt solid #e2e8f0;
+        padding-top: 4pt;
+      }
+    }
+    .reader-paper {
+      font-family: Georgia, "EB Garamond", "Times New Roman", serif !important;
+      font-size: 10.5pt !important;
+      line-height: 1.55 !important;
+      color: #111 !important;
+      background: #fff !important;
+    }
+    .reader-paper h1 { font-size: 16pt !important; color: #0f172a !important; border-bottom: 1pt solid #94a3b8 !important; }
+    .reader-paper h2 { font-size: 13pt !important; color: #0f172a !important; break-after: avoid; }
+    .reader-paper h3 { font-size: 11pt !important; color: #1e293b !important; break-after: avoid; }
+    .reader-paper a.cite-link { color: #1e293b !important; text-decoration: none !important; }
+    .reader-paper pre { background: #f8fafc !important; color: #0f172a !important; border: 0.5pt solid #cbd5e1 !important; }
+    .reader-paper blockquote { border-left: 2.5pt solid #64748b !important; background: #f8fafc !important; color: #334155 !important; }
+  }
+</style>
 
 <script>
 (function() {
