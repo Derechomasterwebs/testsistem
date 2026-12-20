@@ -18,40 +18,72 @@
 </div>
 
 <section class="card" style="margin-bottom:20px;">
-  <h2 style="margin-top:0;">1. Crear, editar, renombrar o mover Apunte / Esquema (.md)</h2>
-  <form method="post" action="/admin/doc/save" enctype="multipart/form-data">
+  <h2 style="margin-top:0;">1. Editor de Apuntes y Esquemas (.md)</h2>
+  <form method="post" action="/admin/doc/save" enctype="multipart/form-data" id="doc-form">
     <input type="hidden" name="orig_doc_id" value="{{.Edit.ID}}">
     <div class="row">
-      <div style="flex:1;min-width:160px;">
-        <label>Asignatura (slug — cambia para mover)</label>
+      <div style="flex:1;min-width:140px;">
+        <label style="margin-top:0;">Asignatura (slug)</label>
         <input type="text" name="asig_slug" value="{{.Edit.AsignaturaSlug}}" placeholder="civil" required>
       </div>
-      <div style="flex:1;min-width:180px;">
-        <label>Nombre asignatura (si es nueva)</label>
+      <div style="flex:1;min-width:160px;">
+        <label style="margin-top:0;">Nombre asignatura</label>
         <input type="text" name="asig_nombre" value="{{.Edit.AsignaturaName}}" placeholder="Derecho Civil">
       </div>
-      <div style="width:130px;">
-        <label>Tipo</label>
+      <div style="width:120px;">
+        <label style="margin-top:0;">Tipo</label>
         <select name="tipo">
           <option value="apunte" {{if eq .Edit.Tipo "apunte"}}selected{{end}}>apunte</option>
           <option value="esquema" {{if eq .Edit.Tipo "esquema"}}selected{{end}}>esquema</option>
         </select>
       </div>
-      <div style="width:110px;">
-        <label>Código</label>
+      <div style="width:100px;">
+        <label style="margin-top:0;">Código</label>
         <input type="text" name="codigo" value="{{.Edit.Codigo}}" placeholder="001" required>
       </div>
     </div>
-    <label>Título del tema (cambia para renombrar)</label>
-    <input type="text" name="titulo" value="{{.Edit.Titulo}}" placeholder="T01: ..." required>
     <div class="row" style="margin-top:8px;">
-      <div style="flex:1;">
-        <label style="margin-top:0;">Subir archivo .md (opcional — rellena o reemplaza el texto)</label>
+      <div style="flex:3;min-width:240px;">
+        <label style="margin-top:0;">Título del tema</label>
+        <input type="text" name="titulo" value="{{.Edit.Titulo}}" placeholder="T01: ..." required>
+      </div>
+      <div style="flex:1;min-width:180px;">
+        <label style="margin-top:0;">Cargar archivo .md (o arrastra al editor)</label>
         <input type="file" id="md_file" name="md_file" accept=".md,.txt,text/markdown">
       </div>
     </div>
-    <label>Contenido Markdown (escribe o edita directamente aquí)</label>
-    <textarea class="code" id="md_textarea" name="markdown" rows="12" placeholder="# Contenido en Markdown...">{{.Edit.Markdown}}</textarea>
+
+    <div class="md-studio" id="md-studio">
+      <div class="md-toolbar">
+        <button type="button" data-md="h2" title="Título H2">H2</button>
+        <button type="button" data-md="h3" title="Subtítulo H3">H3</button>
+        <button type="button" data-md="bold" title="Negrita (Ctrl+B)"><strong>B</strong></button>
+        <button type="button" data-md="italic" title="Cursiva (Ctrl+I)"><em>I</em></button>
+        <button type="button" data-md="ul" title="Lista">• Lista</button>
+        <button type="button" data-md="quote" title="Cita">❝ Cita</button>
+        <button type="button" data-md="table" title="Insertar tabla">Tabla</button>
+        <button type="button" data-md="code" title="Bloque de código/esquema">```</button>
+        <button type="button" data-md="hr" title="Separador">―</button>
+        <div class="spacer"></div>
+        <button type="button" data-mode="split" class="active" title="Vista dividida">Dividido</button>
+        <button type="button" data-mode="write" title="Solo escribir">Escribir</button>
+        <button type="button" data-mode="preview" title="Solo vista previa">Vista previa</button>
+        <button type="button" id="md-fullscreen" title="Pantalla completa">⛶ Ampliar</button>
+      </div>
+      <div class="md-panes">
+        <div class="md-editor-wrap" id="md-dropzone">
+          <textarea id="md_textarea" name="markdown" placeholder="# Escribe tu apunte en Markdown aquí o arrastra un archivo .md...">{{.Edit.Markdown}}</textarea>
+        </div>
+        <div class="md-preview prose" id="md-preview">
+          <p class="muted">La vista previa con formato y enlaces legales a <code>leyessistema</code> aparecerá aquí…</p>
+        </div>
+      </div>
+      <div class="md-statusbar">
+        <span id="md-stats">0 palabras · 0 min de lectura</span>
+        <span id="md-dirty">Listo · Ctrl+S para guardar · Tab = 2 espacios</span>
+      </div>
+    </div>
+
     <div class="row" style="margin-top:12px;">
       <button class="btn" type="submit">{{if .Edit.ID}}Guardar cambios{{else}}Crear y reindexar{{end}}</button>
       {{if .Edit.ID}}<a class="btn btn-secondary btn-sm" href="/admin">Nuevo tema</a>{{end}}
@@ -67,23 +99,148 @@
     </div>
   </form>
   <script>
+  (function() {
+    const form = document.getElementById("doc-form");
+    const studio = document.getElementById("md-studio");
+    const dropzone = document.getElementById("md-dropzone");
     const fi = document.getElementById("md_file");
     const ta = document.getElementById("md_textarea");
-    if (fi && ta) {
-      fi.addEventListener("change", () => {
-        const f = fi.files && fi.files[0];
-        if (!f) return;
-        const r = new FileReader();
-        r.onload = () => { if (typeof r.result === "string") ta.value = r.result; };
-        r.readAsText(f);
-      });
+    const prev = document.getElementById("md-preview");
+    const stats = document.getElementById("md-stats");
+    const dirty = document.getElementById("md-dirty");
+    const fsBtn = document.getElementById("md-fullscreen");
+    if (!ta || !studio) return;
+
+    let previewTimer = null;
+    let isDirty = false;
+
+    function updateStats() {
+      const txt = ta.value.trim();
+      const words = txt ? txt.split(/\s+/).length : 0;
+      const mins = Math.max(1, Math.round(words / 220));
+      stats.textContent = `${words} palabras · ${ta.value.length} car. · ~${words ? mins : 0} min lectura`;
     }
+
+    function refreshPreview() {
+      if (studio.classList.contains("mode-write")) return;
+      fetch("/admin/preview", { method: "POST", body: ta.value })
+        .then(r => r.text())
+        .then(html => { prev.innerHTML = html || '<p class="muted">Sin contenido todavía.</p>'; })
+        .catch(() => {});
+    }
+
+    function schedulePreview() {
+      updateStats();
+      isDirty = true;
+      dirty.textContent = "● Cambios sin guardar · Ctrl+S para guardar";
+      clearTimeout(previewTimer);
+      previewTimer = setTimeout(refreshPreview, 280);
+    }
+
+    ta.addEventListener("input", schedulePreview);
+    form.addEventListener("submit", () => { isDirty = false; });
+
+    function wrapSelection(before, after, placeholder) {
+      const start = ta.selectionStart, end = ta.selectionEnd;
+      const sel = ta.value.slice(start, end) || placeholder || "";
+      ta.setRangeText(before + sel + after, start, end, "end");
+      ta.focus();
+      schedulePreview();
+    }
+
+    function insertLine(prefix) {
+      const start = ta.selectionStart;
+      const lineStart = ta.value.lastIndexOf("\n", start - 1) + 1;
+      ta.setRangeText(prefix, lineStart, lineStart, "end");
+      ta.focus();
+      schedulePreview();
+    }
+
+    studio.querySelectorAll("[data-md]").forEach(btn => {
+      btn.addEventListener("click", () => {
+        const k = btn.dataset.md;
+        if (k === "h2") insertLine("## ");
+        else if (k === "h3") insertLine("### ");
+        else if (k === "bold") wrapSelection("**", "**", "texto");
+        else if (k === "italic") wrapSelection("*", "*", "texto");
+        else if (k === "ul") insertLine("- ");
+        else if (k === "quote") insertLine("> ");
+        else if (k === "code") wrapSelection("\n```text\n", "\n```\n", "esquema o código");
+        else if (k === "hr") wrapSelection("\n\n---\n\n", "", "");
+        else if (k === "table") wrapSelection("\n| Columna 1 | Columna 2 |\n| --- | --- |\n| Valor 1 | Valor 2 |\n", "", "");
+      });
+    });
+
+    studio.querySelectorAll("[data-mode]").forEach(btn => {
+      btn.addEventListener("click", () => {
+        studio.classList.remove("mode-write", "mode-preview");
+        studio.querySelectorAll("[data-mode]").forEach(b => b.classList.remove("active"));
+        btn.classList.add("active");
+        if (btn.dataset.mode === "write") studio.classList.add("mode-write");
+        if (btn.dataset.mode === "preview") studio.classList.add("mode-preview");
+        refreshPreview();
+      });
+    });
+
+    fsBtn.addEventListener("click", () => {
+      studio.classList.toggle("fullscreen");
+      fsBtn.textContent = studio.classList.contains("fullscreen") ? "✕ Salir" : "⛶ Ampliar";
+      refreshPreview();
+    });
+
+    ta.addEventListener("keydown", e => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") {
+        e.preventDefault();
+        form.requestSubmit();
+      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "b") {
+        e.preventDefault();
+        wrapSelection("**", "**", "texto");
+      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "i") {
+        e.preventDefault();
+        wrapSelection("*", "*", "texto");
+      } else if (e.key === "Tab") {
+        e.preventDefault();
+        wrapSelection("  ", "", "");
+      } else if (e.key === "Escape" && studio.classList.contains("fullscreen")) {
+        studio.classList.remove("fullscreen");
+        fsBtn.textContent = "⛶ Ampliar";
+      }
+    });
+
+    function loadFile(f) {
+      if (!f) return;
+      const r = new FileReader();
+      r.onload = () => {
+        if (typeof r.result === "string") {
+          ta.value = r.result;
+          schedulePreview();
+        }
+      };
+      r.readAsText(f);
+    }
+    if (fi) fi.addEventListener("change", () => loadFile(fi.files && fi.files[0]));
+    dropzone.addEventListener("dragover", e => { e.preventDefault(); dropzone.classList.add("dragover"); });
+    dropzone.addEventListener("dragleave", () => dropzone.classList.remove("dragover"));
+    dropzone.addEventListener("drop", e => {
+      e.preventDefault();
+      dropzone.classList.remove("dragover");
+      const f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+      loadFile(f);
+    });
+
+    updateStats();
+    if (ta.value.trim()) refreshPreview();
+  })();
   </script>
 </section>
 
 <section class="card" style="margin-bottom:20px;">
-  <h2 style="margin-top:0;">2. Documentos existentes</h2>
-  <table>
+  <div class="row" style="margin-bottom:10px;">
+    <h2 style="margin:0;">2. Documentos existentes</h2>
+    <div class="spacer"></div>
+    <input type="text" id="doc-filter" placeholder="Filtrar por asignatura, código o título..." style="max-width:280px;">
+  </div>
+  <table id="docs-table">
     <thead><tr><th>Asignatura</th><th>Tipo</th><th>Código</th><th>Título</th><th>Acciones</th></tr></thead>
     <tbody>
       {{range .Docs}}
@@ -115,6 +272,18 @@
       {{end}}
     </tbody>
   </table>
+  <script>
+    const df = document.getElementById("doc-filter");
+    const tbl = document.getElementById("docs-table");
+    if (df && tbl) {
+      df.addEventListener("input", () => {
+        const q = df.value.toLowerCase().trim();
+        tbl.querySelectorAll("tbody tr").forEach(tr => {
+          tr.style.display = !q || tr.textContent.toLowerCase().includes(q) ? "" : "none";
+        });
+      });
+    }
+  </script>
 </section>
 
 <section class="card" style="margin-bottom:20px;">
@@ -181,16 +350,22 @@
   <form method="post" action="/admin/config/save">
     <div class="row">
       <div style="flex:1;min-width:220px;">
+        <label>SITE_URL (dominio público para Telegram y enlaces)</label>
+        <input type="url" name="site_url" value="{{.Cfg.SiteURL}}" placeholder="https://tu-dominio.es" required>
+      </div>
+      <div style="flex:1;min-width:200px;">
+        <label>LEYES_API_URL (enlaces citas, sin tocar leyessistema)</label>
+        <input type="url" name="leyes_api_url" value="{{.Cfg.LeyesAPIURL}}">
+      </div>
+    </div>
+    <div class="row">
+      <div style="flex:1;min-width:220px;">
         <label>TELEGRAM_BOT_TOKEN (dejar vacío para mantener)</label>
         <input type="password" name="telegram_bot_token" placeholder="123456:ABC...">
       </div>
       <div style="flex:1;min-width:180px;">
         <label>TELEGRAM_BOT_USERNAME (sin @)</label>
         <input type="text" name="telegram_bot_username" value="{{.Cfg.TelegramBotUsername}}" placeholder="MiBotTest">
-      </div>
-      <div style="flex:1;min-width:200px;">
-        <label>LEYES_API_URL (enlaces citas, sin tocar leyessistema)</label>
-        <input type="url" name="leyes_api_url" value="{{.Cfg.LeyesAPIURL}}">
       </div>
     </div>
     <div class="row" style="margin-top:10px;">

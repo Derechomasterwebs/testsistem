@@ -121,6 +121,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /admin", s.requireAdmin(s.handleAdminDashboard))
 	mux.HandleFunc("POST /admin/doc/save", s.requireAdmin(s.handleAdminDocSave))
 	mux.HandleFunc("POST /admin/doc/delete", s.requireAdmin(s.handleAdminDocDelete))
+	mux.HandleFunc("POST /admin/preview", s.requireAdmin(s.handleAdminPreview))
 	mux.HandleFunc("POST /admin/user/status", s.requireAdmin(s.handleAdminUserStatus))
 	mux.HandleFunc("POST /admin/user/approver", s.requireAdmin(s.handleAdminUserApprover))
 	mux.HandleFunc("POST /admin/user/revoke-sessions", s.requireAdmin(s.handleAdminUserRevokeSessions))

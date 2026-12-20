@@ -128,3 +128,55 @@ mark { background: #fef08a; color: #0f172a; padding: 0 2px; border-radius: 3px; 
   .doc-layout { display: block; }
   body { background: #fff; color: #000; }
 }
+/* Markdown Studio (/admin) */
+.md-studio {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  overflow: hidden;
+  background: var(--surface);
+  margin-top: 10px;
+}
+.md-studio.fullscreen {
+  position: fixed; inset: 0; z-index: 999; margin: 0; border-radius: 0;
+  display: flex; flex-direction: column;
+}
+.md-toolbar {
+  display: flex; flex-wrap: wrap; gap: 4px; align-items: center;
+  padding: 8px 10px; background: var(--surface-2); border-bottom: 1px solid var(--border);
+}
+.md-toolbar button {
+  padding: 4px 8px; font-size: 0.8rem; font-weight: 600; border-radius: 6px;
+  border: 1px solid var(--border); background: var(--surface); color: var(--text); cursor: pointer;
+}
+.md-toolbar button:hover { border-color: var(--accent); color: var(--accent); }
+.md-toolbar button.active { background: var(--accent); color: #fff; border-color: var(--accent); }
+.md-panes {
+  display: grid; grid-template-columns: 1fr 1fr; min-height: 460px;
+}
+.md-studio.fullscreen .md-panes { flex: 1; min-height: 0; }
+.md-studio.mode-write .md-panes { grid-template-columns: 1fr; }
+.md-studio.mode-write .md-preview { display: none; }
+.md-studio.mode-preview .md-panes { grid-template-columns: 1fr; }
+.md-studio.mode-preview .md-editor-wrap { display: none; }
+.md-editor-wrap { display: flex; flex-direction: column; border-right: 1px solid var(--border); }
+.md-editor-wrap textarea {
+  flex: 1; width: 100%; border: 0; border-radius: 0; resize: vertical; min-height: 460px;
+  padding: 16px; outline: none; background: var(--surface); color: var(--text);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.9rem; line-height: 1.6;
+}
+.md-studio.fullscreen .md-editor-wrap textarea { resize: none; min-height: 0; }
+.md-editor-wrap.dragover textarea { background: var(--accent-soft); }
+.md-preview {
+  padding: 16px 20px; overflow-y: auto; max-height: 620px; background: var(--surface);
+}
+.md-studio.fullscreen .md-preview { max-height: none; }
+.md-statusbar {
+  display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap;
+  padding: 6px 12px; font-size: 0.78rem; color: var(--muted);
+  background: var(--surface-2); border-top: 1px solid var(--border);
+}
+.cite-link { text-decoration: underline dotted; font-weight: 500; }
+@media (max-width: 900px) {
+  .md-panes { grid-template-columns: 1fr; }
+  .md-editor-wrap { border-right: 0; border-bottom: 1px solid var(--border); }
+}

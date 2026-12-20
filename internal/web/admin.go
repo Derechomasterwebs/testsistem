@@ -307,6 +307,22 @@ func (s *Server) handleAdminDocDelete(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, "/admin?msg="+url.QueryEscape("Documento eliminado."), http.StatusSeeOther)
 }
 
+func (s *Server) handleAdminPreview(w http.ResponseWriter, r *http.Request) {
+	b, err := io.ReadAll(io.LimitReader(r.Body, 4<<20))
+	if err != nil {
+		http.Error(w, "error leyendo contenido", http.StatusBadRequest)
+		return
+	}
+	htmlOut, _, _, err := content.RenderMarkdown(string(b))
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	htmlOut = content.LinkifyLegalCitations(htmlOut, s.getCfg().LeyesAPIURL)
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	_, _ = io.WriteString(w, htmlOut)
+}
+
 func (s *Server) handleAdminUserStatus(w http.ResponseWriter, r *http.Request) {
 	uid, _ := strconv.ParseInt(r.FormValue("user_id"), 10, 64)
 	status := r.FormValue("status")
@@ -338,6 +354,9 @@ func (s *Server) handleAdminUserRevokeSessions(w http.ResponseWriter, r *http.Re
 
 func (s *Server) handleAdminConfigSave(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
+	if v := strings.TrimSpace(r.FormValue("site_url")); v != "" {
+		_ = s.db.SetConfig(ctx, "site_url", strings.TrimRight(v, "/"))
+	}
 	if v := strings.TrimSpace(r.FormValue("telegram_bot_token")); v != "" {
 		_ = s.db.SetConfig(ctx, "telegram_bot_token", v)
 	}
