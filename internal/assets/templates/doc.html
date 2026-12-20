@@ -1,65 +1,93 @@
 {{define "content"}}
-<div class="card no-print" style="padding:10px 14px;margin-bottom:14px;">
-  <div class="row" style="gap:8px;">
+<div class="reader-shell">
+  <div class="reader-topbar no-print">
     <a href="/apuntes/{{.Doc.AsignaturaSlug}}" class="btn btn-secondary btn-sm">← Temas</a>
-    <select aria-label="Asignatura" style="width:auto;max-width:210px;" onchange="if(this.value) location.href='/apuntes/' + encodeURIComponent(this.value);">
+    <a href="/buscar" class="btn btn-secondary btn-sm">🔍 Buscar</a>
+    <select aria-label="Asignatura" class="reader-sel-asig" onchange="if(this.value) location.href='/apuntes/' + encodeURIComponent(this.value);">
       {{range .Asigs}}
         <option value="{{.Slug}}" {{if eq .Slug $.Doc.AsignaturaSlug}}selected{{end}}>{{.Label}}</option>
       {{end}}
     </select>
-    <select aria-label="Tema" style="flex:1;min-width:220px;max-width:560px;" onchange="if(this.value) location.href='/{{if eq $.Doc.Tipo "esquema"}}esquemas{{else}}apuntes{{end}}/{{$.Doc.AsignaturaSlug}}/' + encodeURIComponent(this.value);">
+    <select aria-label="Tema" class="reader-sel-tema" onchange="if(this.value) location.href='/{{if eq $.Doc.Tipo "esquema"}}esquemas{{else}}apuntes{{end}}/{{$.Doc.AsignaturaSlug}}/' + encodeURIComponent(this.value);">
       {{range .Temas}}
         <option value="{{.Codigo}}" {{if eq .Codigo $.Doc.Codigo}}selected{{end}}>{{.Label}}</option>
       {{end}}
     </select>
     <div class="spacer"></div>
     {{if eq .Doc.Tipo "apunte"}}
-      <a class="btn btn-secondary btn-sm" href="/esquemas/{{.Doc.AsignaturaSlug}}/{{.Doc.Codigo}}">Esquema</a>
-      <a class="btn btn-secondary btn-sm" href="/tests/{{.Doc.AsignaturaSlug}}/{{.Doc.Codigo}}">Test</a>
+      <a class="btn btn-secondary btn-sm" href="/esquemas/{{.Doc.AsignaturaSlug}}/{{.Doc.Codigo}}">📑 Esquema</a>
+      <a class="btn btn-secondary btn-sm" href="/tests/{{.Doc.AsignaturaSlug}}/{{.Doc.Codigo}}">📝 Test</a>
     {{else}}
-      <a class="btn btn-secondary btn-sm" href="/apuntes/{{.Doc.AsignaturaSlug}}/{{.Doc.Codigo}}">Apunte</a>
+      <a class="btn btn-secondary btn-sm" href="/apuntes/{{.Doc.AsignaturaSlug}}/{{.Doc.Codigo}}">📘 Apunte</a>
+    {{end}}
+    {{if gt .CiteCount 0}}
+      <a class="btn btn-secondary btn-sm" href="{{.LeyesAPIURL}}" target="_blank" rel="noopener" title="Citas enlazadas a leyessistema">⚖️ Leyes <span class="badge badge-accent">{{.CiteCount}}</span></a>
     {{end}}
     <button class="btn btn-secondary btn-sm" id="tm-tts-btn" type="button" title="Escuchar con el lector de voz del navegador">🔊</button>
     {{if .User}}<button class="btn btn-secondary btn-sm" id="tm-mark-read" type="button">{{if .Completed}}Leído ✓{{else}}Marcar leído{{end}}</button>{{end}}
-    <button class="btn btn-secondary btn-sm" onclick="window.print()" title="Imprimir">🖨️</button>
+    <button class="btn btn-secondary btn-sm" onclick="window.print()" title="Imprimir">🖨️ Imprimir</button>
   </div>
-</div>
 
-{{if and .User (gt .ReadPct 5) (not .Completed)}}
-  <div class="alert alert-warn no-print" id="tm-resume-banner" style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
-    <span>Te quedaste por el <strong>{{.ReadPct}}%</strong> de este tema{{if .LastAnchor}} (apartado <code>#{{.LastAnchor}}</code>){{end}}.</span>
-    <button class="btn btn-sm" id="tm-resume-btn" type="button">Continuar donde lo dejaste</button>
-  </div>
-{{end}}
-
-<div class="doc-layout">
-  <aside class="card toc no-print">
-    <strong style="font-size:0.85rem;">Índice</strong>
-    <div style="margin-top:8px;">
+  <div class="reader-body">
+    <aside class="reader-sidebar no-print">
+      <div class="reader-sidebar-title">ÍNDICE DEL DOCUMENTO</div>
       {{if .TOC}}
-        {{range .TOC}}
-          <a class="lvl-{{.Level}}" href="#{{.ID}}">{{.Text}}</a>
-        {{end}}
+        <nav class="reader-toc">
+          {{range .TOC}}
+            <a class="lvl-{{.Level}}" href="#{{.ID}}">{{.Text}}</a>
+          {{end}}
+        </nav>
       {{else}}
-        <span class="muted">Sin encabezados</span>
+        <p class="muted" style="font-size:0.84rem;padding:0 4px;">Sin encabezados</p>
       {{end}}
-    </div>
-  </aside>
+    </aside>
 
-  <article class="card doc-article prose" id="tm-doc-body">
-    <h1>{{.Doc.Titulo}}</h1>
-    {{if .Doc.GeneratedAI}}<p><span class="badge badge-warn">Generado automáticamente con IA</span></p>{{end}}
-    {{if .Doc.HasContent}}
-      {{.HTML}}
-    {{else}}
-      <p class="muted">Este tema está creado en tu <code>APUNTES_CONFIG</code> pero todavía no tiene contenido Markdown. Puedes pegarlo o subir su <code>.md</code> en <a href="/admin?edit={{.Doc.ID}}">/admin</a>.</p>
-    {{end}}
-  </article>
+    <section class="reader-pane" id="tm-reader-pane">
+      {{if and .User (gt .ReadPct 5) (not .Completed)}}
+        <div class="alert alert-warn no-print" id="tm-resume-banner" style="max-width:840px;margin:16px auto 0;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
+          <span>Te quedaste por el <strong>{{.ReadPct}}%</strong> de este tema{{if .LastAnchor}} (apartado <code>#{{.LastAnchor}}</code>){{end}}.</span>
+          <button class="btn btn-sm" id="tm-resume-btn" type="button">Continuar donde lo dejaste</button>
+        </div>
+      {{end}}
+
+      <article class="reader-paper prose" id="tm-doc-body">
+        {{if not .HasLeadingH1}}
+          <h1>{{.Doc.Titulo}}</h1>
+        {{end}}
+        {{if .Doc.GeneratedAI}}<p><span class="badge badge-warn">Generado automáticamente con IA</span></p>{{end}}
+        {{if .Doc.HasContent}}
+          {{.HTML}}
+        {{else}}
+          <p class="muted">Este tema está creado en tu <code>APUNTES_CONFIG</code> pero todavía no tiene contenido Markdown. Puedes pegarlo o subir su <code>.md</code> en <a href="/admin?edit={{.Doc.ID}}">/admin</a>.</p>
+        {{end}}
+      </article>
+    </section>
+  </div>
 </div>
 
 <script>
 (function() {
-  // Browser-native TTS (replaces deprecated server MP3 audio)
+  // Collapse outer container padding on reader view so the split-scroll layout uses full viewport
+  const mainEl = document.querySelector("main.container");
+  if (mainEl) {
+    mainEl.style.maxWidth = "none";
+    mainEl.style.padding = "0";
+  }
+
+  // Smooth TOC anchor scrolling inside the independent reader pane
+  const pane = document.getElementById("tm-reader-pane");
+  document.querySelectorAll(".reader-toc a[href^='#']").forEach(a => {
+    a.addEventListener("click", e => {
+      const id = a.getAttribute("href").slice(1);
+      const target = document.getElementById(id);
+      if (target && pane) {
+        e.preventDefault();
+        target.scrollIntoView({ behavior: "smooth", block: "start" });
+      }
+    });
+  });
+
+  // Browser-native TTS
   const ttsBtn = document.getElementById("tm-tts-btn");
   const bodyEl = document.getElementById("tm-doc-body");
   if (ttsBtn && bodyEl && "speechSynthesis" in window) {
@@ -90,15 +118,17 @@
   const docId = {{.Doc.ID}};
   const savedPct = {{.ReadPct}};
   const savedAnchor = "{{.LastAnchor}}";
+  const pane = document.getElementById("tm-reader-pane");
   const resumeBtn = document.getElementById("tm-resume-btn");
-  if (resumeBtn) {
+
+  if (resumeBtn && pane) {
     resumeBtn.addEventListener("click", () => {
       if (savedAnchor) {
         const el = document.getElementById(savedAnchor);
         if (el) { el.scrollIntoView({ behavior: "smooth", block: "start" }); return; }
       }
-      const maxScroll = Math.max(1, document.documentElement.scrollHeight - window.innerHeight);
-      window.scrollTo({ top: Math.round((savedPct / 100) * maxScroll), behavior: "smooth" });
+      const maxScroll = Math.max(1, pane.scrollHeight - pane.clientHeight);
+      pane.scrollTo({ top: Math.round((savedPct / 100) * maxScroll), behavior: "smooth" });
     });
   }
 
@@ -107,26 +137,29 @@
     const heads = document.querySelectorAll("#tm-doc-body h2[id], #tm-doc-body h3[id], #tm-doc-body h4[id]");
     let best = "";
     for (const h of heads) {
-      if (h.getBoundingClientRect().top <= 140) best = h.id;
+      if (h.getBoundingClientRect().top <= 180) best = h.id;
     }
     return best;
   }
   function sendProgress(completed) {
-    const maxScroll = Math.max(1, document.documentElement.scrollHeight - window.innerHeight);
-    const pct = Math.min(100, Math.max(0, Math.round((window.scrollY / maxScroll) * 100)));
+    if (!pane) return;
+    const maxScroll = Math.max(1, pane.scrollHeight - pane.clientHeight);
+    const pct = Math.min(100, Math.max(0, Math.round((pane.scrollTop / maxScroll) * 100)));
     fetch("/api/v1/read-progress", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ doc_id: docId, scroll_pct: pct, last_anchor: currentAnchor(), completed: !!completed })
     }).catch(() => {});
   }
-  window.addEventListener("scroll", () => {
-    const now = Date.now();
-    if (now - lastSent > 2500) {
-      lastSent = now;
-      sendProgress(false);
-    }
-  }, { passive: true });
+  if (pane) {
+    pane.addEventListener("scroll", () => {
+      const now = Date.now();
+      if (now - lastSent > 2500) {
+        lastSent = now;
+        sendProgress(false);
+      }
+    }, { passive: true });
+  }
   const markBtn = document.getElementById("tm-mark-read");
   if (markBtn) {
     markBtn.addEventListener("click", () => {

@@ -584,7 +584,9 @@ func (s *Server) handleDoc(tipo string) http.HandlerFunc {
 		}
 		d.GeneratedAI = genAI == 1
 		d.HasContent = strings.TrimSpace(d.Markdown) != ""
-		htmlStr = content.LinkifyLegalCitations(htmlStr, s.getCfg().LeyesAPIURL)
+		var citeCount int
+		htmlStr, citeCount = content.LinkifyLegalCitationsWithCount(htmlStr, s.getCfg().LeyesAPIURL)
+		hasLeadingH1 := strings.Contains(strings.ToLower(strings.TrimSpace(htmlStr)), "<h1")
 		d.HTML = template.HTML(htmlStr)
 		_ = json.Unmarshal([]byte(tocJSON), &d.TOC)
 
@@ -631,24 +633,30 @@ func (s *Server) handleDoc(tipo string) http.HandlerFunc {
 
 		s.render(w, "doc.html", struct {
 			baseData
-			Doc        docView
-			HTML       template.HTML
-			TOC        []content.TOCItem
-			Asigs      []switcherOption
-			Temas      []switcherOption
-			ReadPct    int
-			LastAnchor string
-			Completed  bool
+			Doc          docView
+			HTML         template.HTML
+			TOC          []content.TOCItem
+			Asigs        []switcherOption
+			Temas        []switcherOption
+			ReadPct      int
+			LastAnchor   string
+			Completed    bool
+			CiteCount    int
+			HasLeadingH1 bool
+			LeyesAPIURL  string
 		}{
-			baseData:   baseData{Title: d.Titulo, User: u},
-			Doc:        d,
-			HTML:       d.HTML,
-			TOC:        d.TOC,
-			Asigs:      asigs,
-			Temas:      temas,
-			ReadPct:    readPct,
-			LastAnchor: lastAnchor,
-			Completed:  completed,
+			baseData:     baseData{Title: d.Titulo, User: u},
+			Doc:          d,
+			HTML:         d.HTML,
+			TOC:          d.TOC,
+			Asigs:        asigs,
+			Temas:        temas,
+			ReadPct:      readPct,
+			LastAnchor:   lastAnchor,
+			Completed:    completed,
+			CiteCount:    citeCount,
+			HasLeadingH1: hasLeadingH1,
+			LeyesAPIURL:  s.getCfg().LeyesAPIURL,
 		}, http.StatusOK)
 	}
 }
@@ -698,8 +706,13 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 		SnippetHTML template.HTML
 	}
 	var hits []hitView
+	var searchErr string
 	if q != "" {
-		res, _ := search.Search(r.Context(), s.db, q, "", tipo, 40)
+		res, err := search.Search(r.Context(), s.db, q, "", tipo, 40)
+		if err != nil {
+			log.Printf("[search] error for %q: %v", q, err)
+			searchErr = "Error ejecutando la búsqueda: " + err.Error()
+		}
 		for _, h := range res {
 			hits = append(hits, hitView{Hit: h, SnippetHTML: template.HTML(h.Snippet)})
 		}
@@ -709,11 +722,13 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 		Query string
 		Tipo  string
 		Hits  []hitView
+		Error string
 	}{
 		baseData: baseData{Title: "Buscar", User: s.currentUser(r)},
 		Query:    q,
 		Tipo:     tipo,
 		Hits:     hits,
+		Error:    searchErr,
 	}, http.StatusOK)
 }
 

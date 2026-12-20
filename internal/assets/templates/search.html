@@ -10,6 +10,7 @@
   <button class="btn" type="submit">Buscar</button>
 </form>
 
+{{if .Error}}<div class="alert alert-bad">{{.Error}}</div>{{end}}
 {{if .Query}}
   <p class="muted">{{len .Hits}} resultados para <strong>{{.Query}}</strong></p>
   {{range .Hits}}
