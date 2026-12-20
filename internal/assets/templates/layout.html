@@ -4,6 +4,16 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{{.Title}} — TestMaster</title>
+  <script>
+    (function() {
+      try {
+        var t = localStorage.getItem("tm_theme");
+        if (t === "light" || t === "dark") {
+          document.documentElement.setAttribute("data-theme", t);
+        }
+      } catch (e) {}
+    })();
+  </script>
   <link rel="stylesheet" href="/static/app.css">
 </head>
 <body>
@@ -16,6 +26,7 @@
       <a href="/admin">Admin</a>
     </nav>
     <div class="spacer"></div>
+    <button class="btn btn-secondary btn-sm" id="tm-theme-toggle" type="button" title="Cambiar modo día / noche">🌙</button>
     {{if .User}}
       <span class="badge badge-ok">{{.User.DisplayName}}</span>
       <form method="post" action="/logout" style="display:inline">
@@ -26,5 +37,28 @@
   <main class="container">
     {{template "content" .}}
   </main>
+  <script>
+    (function() {
+      var btn = document.getElementById("tm-theme-toggle");
+      if (!btn) return;
+      function effectiveTheme() {
+        var attr = document.documentElement.getAttribute("data-theme");
+        if (attr === "light" || attr === "dark") return attr;
+        return window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+      }
+      function syncIcon() {
+        var isDark = effectiveTheme() === "dark";
+        btn.textContent = isDark ? "☀️" : "🌙";
+        btn.title = isDark ? "Cambiar a modo día" : "Cambiar a modo noche";
+      }
+      btn.addEventListener("click", function() {
+        var next = effectiveTheme() === "dark" ? "light" : "dark";
+        document.documentElement.setAttribute("data-theme", next);
+        try { localStorage.setItem("tm_theme", next); } catch (e) {}
+        syncIcon();
+      });
+      syncIcon();
+    })();
+  </script>
 </body>
 </html>{{end}}

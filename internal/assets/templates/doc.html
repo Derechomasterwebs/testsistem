@@ -7,7 +7,7 @@
         <option value="{{.Slug}}" {{if eq .Slug $.Doc.AsignaturaSlug}}selected{{end}}>{{.Label}}</option>
       {{end}}
     </select>
-    <select aria-label="Tema" style="flex:1;min-width:180px;max-width:440px;" onchange="if(this.value) location.href='/{{if eq $.Doc.Tipo "esquema"}}esquemas{{else}}apuntes{{end}}/{{$.Doc.AsignaturaSlug}}/' + encodeURIComponent(this.value);">
+    <select aria-label="Tema" style="flex:1;min-width:220px;max-width:560px;" onchange="if(this.value) location.href='/{{if eq $.Doc.Tipo "esquema"}}esquemas{{else}}apuntes{{end}}/{{$.Doc.AsignaturaSlug}}/' + encodeURIComponent(this.value);">
       {{range .Temas}}
         <option value="{{.Codigo}}" {{if eq .Codigo $.Doc.Codigo}}selected{{end}}>{{.Label}}</option>
       {{end}}
@@ -46,8 +46,8 @@
     </div>
   </aside>
 
-  <article class="card prose" id="tm-doc-body">
-    <h1 style="margin-top:0;">{{.Doc.Titulo}}</h1>
+  <article class="card doc-article prose" id="tm-doc-body">
+    <h1>{{.Doc.Titulo}}</h1>
     {{if .Doc.GeneratedAI}}<p><span class="badge badge-warn">Generado automáticamente con IA</span></p>{{end}}
     {{if .Doc.HasContent}}
       {{.HTML}}
