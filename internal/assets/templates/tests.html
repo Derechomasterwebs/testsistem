@@ -1,0 +1,124 @@
+{{define "content"}}
+{{if not .Bank}}
+  <h1 style="margin-top:0;">Bancos de Tests</h1>
+  <p class="muted">El servidor recuerda tus preguntas respondidas, tu porcentaje de aciertos y, si la auto-expansión IA está activa, genera nuevas cuando completas casi todo el banco.</p>
+  <div class="grid">
+    {{range .Banks}}
+      <div class="card">
+        <span class="badge badge-accent">{{.AsignaturaName}}</span>
+        <h3 style="margin:8px 0 6px;">{{.Titulo}}</h3>
+        <p class="muted" style="margin:0 0 12px;">{{.Total}} preguntas · {{.Answered}} hechas{{if gt .Answered 0}} · <strong>{{.AccuracyPct}}% aciertos</strong>{{end}}</p>
+        <div class="row">
+          <a class="btn btn-sm" href="/tests/{{.AsignaturaSlug}}/{{.Codigo}}">Todas</a>
+          <a class="btn btn-secondary btn-sm" href="/tests/{{.AsignaturaSlug}}/{{.Codigo}}?mode=pending">Falladas / sin hacer</a>
+        </div>
+      </div>
+    {{end}}
+  </div>
+{{else}}
+  <div class="row" style="margin-bottom:12px;">
+    <a href="/tests">← Todos los tests</a>
+    <span class="badge badge-accent">{{.Bank.AsignaturaName}}</span>
+    <span class="badge">{{.Bank.Codigo}}</span>
+    {{if eq .Mode "pending"}}<span class="badge badge-warn">Falladas / sin hacer</span>{{end}}
+    <div class="spacer"></div>
+    <span class="muted" id="tm-stats">Cargando...</span>
+  </div>
+  <div id="tm-runner" class="card">
+    <p class="muted">Cargando preguntas...</p>
+  </div>
+  <script>
+  (function() {
+    const slug = "{{.Bank.AsignaturaSlug}}";
+    const codigo = "{{.Bank.Codigo}}";
+    const mode = "{{.Mode}}";
+    const runner = document.getElementById("tm-runner");
+    const statsEl = document.getElementById("tm-stats");
+    let questions = [];
+    let idx = 0, hits = 0, done = 0;
+
+    const url = `/api/v1/tests/${encodeURIComponent(slug)}/${encodeURIComponent(codigo)}` + (mode ? `?mode=${encodeURIComponent(mode)}` : "");
+    fetch(url)
+      .then(r => r.json())
+      .then(data => {
+        questions = data.questions || [];
+        if (!questions.length) {
+          runner.innerHTML = "<p>No hay preguntas pendientes en este modo. ¡Enhorabuena!</p>";
+          return;
+        }
+        render();
+      });
+
+    function render() {
+      statsEl.textContent = `Pregunta ${idx + 1}/${questions.length} · Aciertos: ${hits}/${done}`;
+      const q = questions[idx];
+      if (!q) {
+        runner.innerHTML = `<h2>Test completado</h2><p>Resultado: <strong>${hits} / ${done}</strong> (${done ? Math.round((hits/done)*100) : 0}%)</p><button class="btn" onclick="location.reload()">Repetir</button>`;
+        return;
+      }
+      runner.innerHTML = "";
+      const meta = document.createElement("div");
+      meta.className = "row";
+      meta.style.marginBottom = "10px";
+      const badge = document.createElement("span");
+      badge.className = "badge";
+      badge.textContent = q.tema || codigo;
+      meta.appendChild(badge);
+      if (q.seen) {
+        const sb = document.createElement("span");
+        sb.className = "badge badge-warn";
+        sb.textContent = "Repaso";
+        meta.appendChild(sb);
+      }
+      runner.appendChild(meta);
+
+      const h = document.createElement("h3");
+      h.style.marginTop = "0";
+      h.textContent = q.pregunta;
+      runner.appendChild(h);
+
+      const exp = document.createElement("div");
+      exp.style.display = "none";
+      exp.className = "alert";
+
+      const nextBtn = document.createElement("button");
+      nextBtn.className = "btn";
+      nextBtn.style.display = "none";
+      nextBtn.style.marginTop = "12px";
+      nextBtn.textContent = idx + 1 < questions.length ? "Siguiente pregunta →" : "Ver resultado";
+      nextBtn.onclick = () => { idx++; render(); };
+
+      let answered = false;
+      const buttons = q.opciones.map((opt, oi) => {
+        const btn = document.createElement("button");
+        btn.className = "option-btn";
+        btn.textContent = opt;
+        btn.onclick = () => {
+          if (answered) return;
+          answered = true;
+          done++;
+          const ok = oi === q.correcta;
+          if (ok) hits++;
+          btn.classList.add(ok ? "correct" : "wrong");
+          buttons[q.correcta].classList.add("correct");
+          exp.className = "alert " + (ok ? "alert-ok" : "alert-bad");
+          exp.textContent = (ok ? "Correcta. " : "Incorrecta. ") + (q.explicacion || "");
+          exp.style.display = "block";
+          nextBtn.style.display = "inline-flex";
+          statsEl.textContent = `Pregunta ${idx + 1}/${questions.length} · Aciertos: ${hits}/${done}`;
+          fetch("/api/v1/tests/answer", {
+            method: "POST",
+            headers: {"Content-Type": "application/json"},
+            body: JSON.stringify({ pregunta_id: q.id, selected_idx: oi, asig: slug, codigo: codigo })
+          }).catch(() => {});
+        };
+        runner.appendChild(btn);
+        return btn;
+      });
+      runner.appendChild(exp);
+      runner.appendChild(nextBtn);
+    }
+  })();
+  </script>
+{{end}}
+{{end}}

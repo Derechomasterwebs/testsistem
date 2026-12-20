@@ -1,0 +1,30 @@
+{{define "layout"}}<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{.Title}} — TestMaster</title>
+  <link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+  <header class="topbar no-print">
+    <a class="brand" href="/">⚖️ TestMaster</a>
+    <nav class="nav">
+      <a href="/">Apuntes</a>
+      <a href="/tests">Tests</a>
+      <a href="/buscar">Buscar</a>
+      <a href="/admin">Admin</a>
+    </nav>
+    <div class="spacer"></div>
+    {{if .User}}
+      <span class="badge badge-ok">{{.User.DisplayName}}</span>
+      <form method="post" action="/logout" style="display:inline">
+        <button class="btn btn-secondary btn-sm" type="submit">Salir</button>
+      </form>
+    {{end}}
+  </header>
+  <main class="container">
+    {{template "content" .}}
+  </main>
+</body>
+</html>{{end}}

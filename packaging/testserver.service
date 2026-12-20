@@ -1,0 +1,28 @@
+[Unit]
+Description=testserver — Apuntes, Esquemas y Tests de Derecho
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=testserver
+Group=testserver
+EnvironmentFile=-/etc/testserver/testserver.env
+ExecStart=/usr/bin/testserver serve --env /etc/testserver/testserver.env
+Restart=on-failure
+RestartSec=5s
+WorkingDirectory=/var/lib/testserver
+
+# Hardening
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/testserver
+CapabilityBoundingSet=
+AmbientCapabilities=
+LockPersonality=true
+RestrictRealtime=true
+
+[Install]
+WantedBy=multi-user.target

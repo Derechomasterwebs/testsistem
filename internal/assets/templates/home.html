@@ -1,0 +1,41 @@
+{{define "content"}}
+<div class="row" style="margin-bottom:18px;">
+  <div>
+    <h1 style="margin:0;">Apuntes y Esquemas</h1>
+    <p class="muted" style="margin:4px 0 0;">Renderizado ligero en servidor · Búsqueda FTS5 · Acceso privado con Telegram</p>
+  </div>
+  <div class="spacer"></div>
+  <form action="/buscar" method="get" class="row">
+    <input type="text" name="q" placeholder="Buscar en apuntes..." style="width:220px;">
+    <button class="btn btn-sm" type="submit">Buscar</button>
+  </form>
+</div>
+
+{{if not .Asignaturas}}
+  <div class="card">
+    <p>Todavía no hay apuntes cargados. Puedes importarlos desde GitHub en <a href="/admin">/admin</a> o ejecutando:</p>
+    <pre style="background:#0f172a;color:#f1f5f9;padding:12px;border-radius:8px;overflow-x:auto;">sudo testserver import-github --repo Derechomasterwebs/tests</pre>
+  </div>
+{{else}}
+  <div class="grid">
+    {{range .Asignaturas}}
+      <section class="card">
+        <div class="row" style="margin-bottom:10px;">
+          <h2 style="margin:0;font-size:1.15rem;">{{.Nombre}}</h2>
+          <div class="spacer"></div>
+          <a class="badge badge-accent" href="/libro/{{.Slug}}">Modo libro</a>
+        </div>
+        {{range .Temas}}
+          <div style="padding:7px 0;border-top:1px solid var(--border);display:flex;gap:8px;align-items:baseline;justify-content:space-between;">
+            <a href="/apuntes/{{$.SlugOf .AsignaturaSlug}}/{{.Codigo}}" style="font-size:0.9rem;">{{.Titulo}}</a>
+            <span style="white-space:nowrap;">
+              {{if .HasEsquema}}<a class="badge badge-ok" href="/esquemas/{{.AsignaturaSlug}}/{{.Codigo}}">Esquema</a>{{end}}
+              {{if .HasTest}}<a class="badge badge-warn" href="/tests/{{.AsignaturaSlug}}/{{.Codigo}}">Test</a>{{end}}
+            </span>
+          </div>
+        {{end}}
+      </section>
+    {{end}}
+  </div>
+{{end}}
+{{end}}

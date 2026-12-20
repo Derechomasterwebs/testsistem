@@ -1,0 +1,302 @@
+{{define "content"}}
+<div class="row" style="margin-bottom:14px;">
+  <h1 style="margin:0;">Panel Admin — testserver</h1>
+  <div class="spacer"></div>
+  <form method="post" action="/admin/logout" style="display:inline">
+    <button class="btn btn-secondary btn-sm" type="submit">Cerrar sesión admin</button>
+  </form>
+</div>
+
+{{if .Flash}}<div class="alert alert-ok">{{.Flash}}</div>{{end}}
+{{if .Error}}<div class="alert alert-bad">{{.Error}}</div>{{end}}
+
+<div class="grid" style="margin-bottom:20px;">
+  <div class="card"><div class="muted">Apuntes</div><div style="font-size:1.8rem;font-weight:800;">{{.Stats.Apuntes}}</div></div>
+  <div class="card"><div class="muted">Esquemas</div><div style="font-size:1.8rem;font-weight:800;">{{.Stats.Esquemas}}</div></div>
+  <div class="card"><div class="muted">Preguntas test</div><div style="font-size:1.8rem;font-weight:800;">{{.Stats.Preguntas}}</div></div>
+  <div class="card"><div class="muted">Usuarios pendientes</div><div style="font-size:1.8rem;font-weight:800;">{{.Stats.PendingUsers}}</div></div>
+</div>
+
+<section class="card" style="margin-bottom:20px;">
+  <h2 style="margin-top:0;">1. Crear, editar, renombrar o mover Apunte / Esquema (.md)</h2>
+  <form method="post" action="/admin/doc/save" enctype="multipart/form-data">
+    <input type="hidden" name="orig_doc_id" value="{{.Edit.ID}}">
+    <div class="row">
+      <div style="flex:1;min-width:160px;">
+        <label>Asignatura (slug — cambia para mover)</label>
+        <input type="text" name="asig_slug" value="{{.Edit.AsignaturaSlug}}" placeholder="civil" required>
+      </div>
+      <div style="flex:1;min-width:180px;">
+        <label>Nombre asignatura (si es nueva)</label>
+        <input type="text" name="asig_nombre" value="{{.Edit.AsignaturaName}}" placeholder="Derecho Civil">
+      </div>
+      <div style="width:130px;">
+        <label>Tipo</label>
+        <select name="tipo">
+          <option value="apunte" {{if eq .Edit.Tipo "apunte"}}selected{{end}}>apunte</option>
+          <option value="esquema" {{if eq .Edit.Tipo "esquema"}}selected{{end}}>esquema</option>
+        </select>
+      </div>
+      <div style="width:110px;">
+        <label>Código</label>
+        <input type="text" name="codigo" value="{{.Edit.Codigo}}" placeholder="001" required>
+      </div>
+    </div>
+    <label>Título del tema (cambia para renombrar)</label>
+    <input type="text" name="titulo" value="{{.Edit.Titulo}}" placeholder="T01: ..." required>
+    <div class="row" style="margin-top:8px;">
+      <div style="flex:1;">
+        <label style="margin-top:0;">Subir archivo .md (opcional — rellena o reemplaza el texto)</label>
+        <input type="file" id="md_file" name="md_file" accept=".md,.txt,text/markdown">
+      </div>
+    </div>
+    <label>Contenido Markdown (escribe o edita directamente aquí)</label>
+    <textarea class="code" id="md_textarea" name="markdown" rows="12" placeholder="# Contenido en Markdown...">{{.Edit.Markdown}}</textarea>
+    <div class="row" style="margin-top:12px;">
+      <button class="btn" type="submit">{{if .Edit.ID}}Guardar cambios{{else}}Crear y reindexar{{end}}</button>
+      {{if .Edit.ID}}<a class="btn btn-secondary btn-sm" href="/admin">Nuevo tema</a>{{end}}
+      <label style="margin:0;display:flex;align-items:center;gap:6px;">
+        <input type="checkbox" name="auto_esquema" value="1"> Generar esquema IA si falta
+      </label>
+      <label style="margin:0;display:flex;align-items:center;gap:6px;">
+        <input type="checkbox" name="auto_test" value="1"> Ampliar test IA tras guardar
+      </label>
+      <label style="margin:0;display:flex;align-items:center;gap:6px;">
+        <input type="checkbox" name="notify_tg" value="1"> Avisar por Telegram
+      </label>
+    </div>
+  </form>
+  <script>
+    const fi = document.getElementById("md_file");
+    const ta = document.getElementById("md_textarea");
+    if (fi && ta) {
+      fi.addEventListener("change", () => {
+        const f = fi.files && fi.files[0];
+        if (!f) return;
+        const r = new FileReader();
+        r.onload = () => { if (typeof r.result === "string") ta.value = r.result; };
+        r.readAsText(f);
+      });
+    }
+  </script>
+</section>
+
+<section class="card" style="margin-bottom:20px;">
+  <h2 style="margin-top:0;">2. Documentos existentes</h2>
+  <table>
+    <thead><tr><th>Asignatura</th><th>Tipo</th><th>Código</th><th>Título</th><th>Acciones</th></tr></thead>
+    <tbody>
+      {{range .Docs}}
+        <tr>
+          <td>{{.AsignaturaSlug}}</td>
+          <td><span class="badge">{{.Tipo}}</span></td>
+          <td><code>{{.Codigo}}</code></td>
+          <td>{{.Titulo}}</td>
+          <td style="white-space:nowrap;">
+            <a class="btn btn-secondary btn-sm" href="/admin?edit={{.ID}}">Editar/Mover</a>
+            {{if eq .Tipo "apunte"}}
+              <form method="post" action="/admin/ai/esquema" style="display:inline">
+                <input type="hidden" name="asig" value="{{.AsignaturaSlug}}">
+                <input type="hidden" name="codigo" value="{{.Codigo}}">
+                <button class="btn btn-secondary btn-sm" type="submit">Esquema IA</button>
+              </form>
+              <form method="post" action="/admin/ai/test" style="display:inline">
+                <input type="hidden" name="asig" value="{{.AsignaturaSlug}}">
+                <input type="hidden" name="codigo" value="{{.Codigo}}">
+                <button class="btn btn-secondary btn-sm" type="submit">+10 Test IA</button>
+              </form>
+            {{end}}
+            <form method="post" action="/admin/doc/delete" style="display:inline" onsubmit="return confirm('¿Eliminar este documento?');">
+              <input type="hidden" name="id" value="{{.ID}}">
+              <button class="btn btn-bad btn-sm" type="submit">Borrar</button>
+            </form>
+          </td>
+        </tr>
+      {{end}}
+    </tbody>
+  </table>
+</section>
+
+<section class="card" style="margin-bottom:20px;">
+  <h2 style="margin-top:0;">3. Usuarios Telegram y aprobadores</h2>
+  <p class="muted">Marca <strong>Aprobador bot</strong> en los usuarios que podrán aceptar/rechazar solicitudes directamente desde Telegram.</p>
+  <table>
+    <thead><tr><th>Usuario (datos Telegram)</th><th>TG ID</th><th>Solicitud / Último acceso</th><th>Estado</th><th>Aprobador bot</th><th>Acciones</th></tr></thead>
+    <tbody>
+      {{range .Users}}
+        <tr>
+          <td>
+            <div style="display:flex;align-items:center;gap:8px;">
+              {{if .PhotoURL}}<img src="{{.PhotoURL}}" alt="" style="width:28px;height:28px;border-radius:50%;object-fit:cover;">{{end}}
+              <div>
+                <strong>{{.DisplayName}}</strong>
+                {{if .Username}}<a class="muted" href="{{.TelegramProfileURL}}" target="_blank" rel="noopener">(@{{.Username}})</a>{{else}}<a class="muted" href="{{.TelegramProfileURL}}" target="_blank" rel="noopener">(ver perfil)</a>{{end}}
+                <div class="muted" style="font-size:0.78rem;">ID interno #{{.ID}}{{if .ReviewedBy}} · revisado por {{.ReviewedBy}}{{end}}</div>
+              </div>
+            </div>
+          </td>
+          <td><code>{{.TelegramID}}</code></td>
+          <td class="muted" style="font-size:0.8rem;">
+            Alta: {{.CreatedAt.Format "02/01/2006 15:04"}}
+            {{if .LastLoginAt}}<br>Último: {{.LastLoginAt.Format "02/01/2006 15:04"}}{{end}}
+          </td>
+          <td>
+            {{if eq .Status "approved"}}<span class="badge badge-ok">Aprobado</span>
+            {{else if eq .Status "rejected"}}<span class="badge badge-bad">Rechazado</span>
+            {{else}}<span class="badge badge-warn">Pendiente</span>{{end}}
+          </td>
+          <td>
+            <form method="post" action="/admin/user/approver" style="display:inline">
+              <input type="hidden" name="user_id" value="{{.ID}}">
+              <input type="hidden" name="enable" value="{{if .CanApproveTelegram}}0{{else}}1{{end}}">
+              <button class="btn {{if .CanApproveTelegram}}btn-ok{{else}}btn-secondary{{end}} btn-sm" type="submit">
+                {{if .CanApproveTelegram}}Sí (quitar){{else}}No (activar){{end}}
+              </button>
+            </form>
+          </td>
+          <td style="white-space:nowrap;">
+            <form method="post" action="/admin/user/status" style="display:inline">
+              <input type="hidden" name="user_id" value="{{.ID}}">
+              <input type="hidden" name="status" value="approved">
+              <button class="btn btn-ok btn-sm" type="submit">Aprobar</button>
+            </form>
+            <form method="post" action="/admin/user/status" style="display:inline">
+              <input type="hidden" name="user_id" value="{{.ID}}">
+              <input type="hidden" name="status" value="rejected">
+              <button class="btn btn-bad btn-sm" type="submit">Rechazar</button>
+            </form>
+            <form method="post" action="/admin/user/revoke-sessions" style="display:inline">
+              <input type="hidden" name="user_id" value="{{.ID}}">
+              <button class="btn btn-secondary btn-sm" type="submit" title="Cerrar sus sesiones abiertas">Cerrar sesiones</button>
+            </form>
+          </td>
+        </tr>
+      {{end}}
+    </tbody>
+  </table>
+</section>
+
+<section class="card" style="margin-bottom:20px;">
+  <h2 style="margin-top:0;">4. Configuración Telegram y Automatización IA</h2>
+  <form method="post" action="/admin/config/save">
+    <div class="row">
+      <div style="flex:1;min-width:220px;">
+        <label>TELEGRAM_BOT_TOKEN (dejar vacío para mantener)</label>
+        <input type="password" name="telegram_bot_token" placeholder="123456:ABC...">
+      </div>
+      <div style="flex:1;min-width:180px;">
+        <label>TELEGRAM_BOT_USERNAME (sin @)</label>
+        <input type="text" name="telegram_bot_username" value="{{.Cfg.TelegramBotUsername}}" placeholder="MiBotTest">
+      </div>
+      <div style="flex:1;min-width:200px;">
+        <label>LEYES_API_URL (enlaces citas, sin tocar leyessistema)</label>
+        <input type="url" name="leyes_api_url" value="{{.Cfg.LeyesAPIURL}}">
+      </div>
+    </div>
+    <div class="row" style="margin-top:10px;">
+      <label style="margin:0;display:flex;align-items:center;gap:6px;">
+        <input type="checkbox" name="telegram_notify_updates" value="1" {{if .Cfg.TelegramNotifyUpdates}}checked{{end}}> Avisar por Telegram al actualizar temas
+      </label>
+      <label style="margin:0;display:flex;align-items:center;gap:6px;">
+        <input type="checkbox" name="ai_auto_enabled" value="1" {{if .Cfg.AIAutoEnabled}}checked{{end}}> Activar auto-expansión de tests IA
+      </label>
+      <label style="margin:0;display:flex;align-items:center;gap:6px;">
+        <input type="checkbox" name="ai_auto_esquema_on_save" value="1" {{if .Cfg.AIAutoEsquemaOnSave}}checked{{end}}> Auto-generar esquema si falta al guardar
+      </label>
+      <div style="width:140px;">
+        <label>Umbral expansión (0.5–1.0)</label>
+        <input type="text" name="ai_expand_threshold" value="{{.Cfg.AIExpandThreshold}}">
+      </div>
+      <div style="width:110px;">
+        <label>Lote preguntas</label>
+        <input type="number" name="ai_batch_size" value="{{.Cfg.AIBatchSize}}" min="1" max="50">
+      </div>
+    </div>
+    <div style="margin-top:12px;">
+      <button class="btn" type="submit">Guardar configuración</button>
+    </div>
+  </form>
+</section>
+
+<section class="card" style="margin-bottom:20px;">
+  <h2 style="margin-top:0;">5. Claves API IA (múltiples proveedores con fallback)</h2>
+  <form method="post" action="/admin/ai/provider/add" style="margin-bottom:16px;">
+    <div class="row">
+      <div style="flex:1;min-width:140px;"><label>Nombre</label><input type="text" name="name" placeholder="Groq Principal" required></div>
+      <div style="flex:2;min-width:220px;"><label>Base URL (OpenAI compatible)</label><input type="url" name="base_url" placeholder="https://api.groq.com/openai/v1" required></div>
+      <div style="flex:1;min-width:160px;"><label>Modelo</label><input type="text" name="model" placeholder="openai/gpt-oss-120b" required></div>
+    </div>
+    <div class="row">
+      <div style="flex:2;min-width:220px;"><label>API Key</label><input type="password" name="api_key" placeholder="gsk_..." required></div>
+      <div style="width:100px;"><label>Prioridad</label><input type="number" name="priority" value="10"></div>
+      <div style="width:120px;"><label>Límite/día</label><input type="number" name="daily_limit" value="100"></div>
+      <div style="align-self:end;"><button class="btn" type="submit">Añadir proveedor</button></div>
+    </div>
+  </form>
+  <table>
+    <thead><tr><th>Prioridad</th><th>Nombre</th><th>Modelo</th><th>Uso hoy</th><th>Estado</th><th>Último error</th><th></th></tr></thead>
+    <tbody>
+      {{range .Providers}}
+        <tr>
+          <td>{{.Priority}}</td>
+          <td>{{.Name}}</td>
+          <td><code>{{.Model}}</code></td>
+          <td>{{.UsedToday}}/{{.DailyLimit}}</td>
+          <td>{{if .Enabled}}<span class="badge badge-ok">Activo</span>{{else}}<span class="badge">Pausado</span>{{end}}</td>
+          <td class="muted">{{.LastError}}</td>
+          <td style="white-space:nowrap;">
+            <form method="post" action="/admin/ai/provider/delete" style="display:inline">
+              <input type="hidden" name="id" value="{{.ID}}">
+              <button class="btn btn-bad btn-sm" type="submit">Borrar</button>
+            </form>
+          </td>
+        </tr>
+      {{end}}
+    </tbody>
+  </table>
+</section>
+
+<section class="card" style="margin-bottom:20px;">
+  <h2 style="margin-top:0;">6. Importación desde GitHub y tareas rápidas</h2>
+  <form method="post" action="/admin/import/github" class="row">
+    <input type="text" name="repo" value="Derechomasterwebs/tests" style="max-width:260px;" required>
+    <input type="text" name="branch" value="main" style="max-width:110px;">
+    <input type="password" name="token" placeholder="Token GitHub (opcional si es público)" style="max-width:250px;">
+    <button class="btn" type="submit">Importar apuntes, esquemas y tests</button>
+  </form>
+  <form method="post" action="/admin/reindex" style="margin-top:10px;">
+    <button class="btn btn-secondary btn-sm" type="submit">Reconstruir índice FTS5</button>
+  </form>
+</section>
+
+<section class="card" style="margin-bottom:20px;">
+  <h2 style="margin-top:0;">7. Trabajos recientes de IA</h2>
+  <table>
+    <thead><tr><th>Fecha</th><th>Tipo</th><th>Tema</th><th>Proveedor</th><th>Estado</th><th>Detalle</th></tr></thead>
+    <tbody>
+      {{range .Jobs}}
+        <tr>
+          <td class="muted">{{.CreatedAt}}</td>
+          <td><code>{{.Kind}}</code></td>
+          <td>{{.Asignatura}}/{{.Codigo}}</td>
+          <td>{{.ProviderName}}</td>
+          <td>{{if eq .Status "ok"}}<span class="badge badge-ok">OK</span>{{else}}<span class="badge badge-bad">Error</span>{{end}}</td>
+          <td>{{.Summary}} {{.ErrorMsg}}</td>
+        </tr>
+      {{end}}
+    </tbody>
+  </table>
+</section>
+
+<section class="card">
+  <h2 style="margin-top:0;">8. Copia de seguridad completa (.raw ultra comprimido)</h2>
+  <p class="muted">Descarga todos los apuntes, esquemas, tests, usuarios, progreso y configuración en un único archivo <code>.raw</code> (SQLite + gzip máximo). Puedes restaurarlo aquí mismo en el futuro.</p>
+  <div class="row" style="margin-bottom:14px;">
+    <a class="btn" href="/admin/backup/download">⬇️ Descargar backup completo (.raw)</a>
+  </div>
+  <form method="post" action="/admin/backup/restore" enctype="multipart/form-data" class="row" onsubmit="return confirm('¿Restaurar este backup? Reemplazará los datos actuales.');">
+    <input type="file" name="backup_raw" accept=".raw,.gz" required style="max-width:300px;">
+    <button class="btn btn-secondary" type="submit">⬆️ Importar / Restaurar .raw</button>
+  </form>
+</section>
+{{end}}

@@ -1,0 +1,577 @@
+package web
+
+import (
+	"context"
+	"encoding/json"
+	"html/template"
+	"io/fs"
+	"log"
+	"net/http"
+	"net/url"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/Derechomasterwebs/testsistem/internal/ai"
+	"github.com/Derechomasterwebs/testsistem/internal/assets"
+	"github.com/Derechomasterwebs/testsistem/internal/auth"
+	"github.com/Derechomasterwebs/testsistem/internal/config"
+	"github.com/Derechomasterwebs/testsistem/internal/content"
+	"github.com/Derechomasterwebs/testsistem/internal/db"
+	"github.com/Derechomasterwebs/testsistem/internal/search"
+)
+
+// Server wires together HTTP SSR routes, Telegram auth, /admin, and AI jobs.
+type Server struct {
+	cfg      config.Config
+	cfgMu    sync.RWMutex
+	db       *db.DB
+	admin    *auth.Store
+	users    *auth.UserStore
+	ai       *ai.Service
+	tmpl     map[string]*template.Template
+	version  string
+	loginMu  sync.Mutex
+	attempts map[string][]time.Time
+}
+
+func NewServer(cfg config.Config, database *db.DB, version string) (*Server, error) {
+	s := &Server{
+		cfg:      cfg,
+		db:       database,
+		admin:    auth.NewStore(database),
+		ai:       ai.NewService(database),
+		tmpl:     make(map[string]*template.Template),
+		version:  version,
+		attempts: make(map[string][]time.Time),
+	}
+	s.users = auth.NewUserStore(
+		database,
+		cfg.UserSessionTTL,
+		func() string { return s.getCfg().TelegramBotToken },
+		func() string { return s.getCfg().SiteURL },
+	)
+
+	pages := []string{"login.html", "home.html", "doc.html", "search.html", "tests.html", "libro.html", "admin_login.html", "admin.html"}
+	for _, p := range pages {
+		t, err := template.New("layout").ParseFS(assets.FS, "templates/layout.html", "templates/"+p)
+		if err != nil {
+			return nil, err
+		}
+		s.tmpl[p] = t
+	}
+	return s, nil
+}
+
+func (s *Server) getCfg() config.Config {
+	s.cfgMu.RLock()
+	defer s.cfgMu.RUnlock()
+	return s.cfg
+}
+
+func (s *Server) ReloadConfig(ctx context.Context) {
+	ov, err := s.db.GetAllConfig(ctx)
+	if err != nil {
+		return
+	}
+	s.cfgMu.Lock()
+	s.cfg.ApplyOverrides(ov)
+	s.cfgMu.Unlock()
+}
+
+func (s *Server) StartBackground(ctx context.Context) {
+	if s.getCfg().TelegramPollEnabled {
+		go s.users.StartTelegramBotPolling(ctx)
+	}
+	go func() {
+		s.users.CleanupExpiredAuth(ctx)
+		t := time.NewTicker(6 * time.Hour)
+		defer t.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-t.C:
+				s.users.CleanupExpiredAuth(ctx)
+			}
+		}
+	}()
+}
+
+func (s *Server) Handler() http.Handler {
+	mux := http.NewServeMux()
+	staticSub, _ := fs.Sub(assets.FS, "static")
+	mux.Handle("GET /static/", http.StripPrefix("/static/", http.FileServer(http.FS(staticSub))))
+
+	// Health (public)
+	mux.HandleFunc("GET /health", s.handleHealth)
+
+	// Telegram user login/logout (public)
+	mux.HandleFunc("GET /login", s.handleLoginPage)
+	mux.HandleFunc("GET /auth/telegram", s.handleTelegramWidgetCallback)
+	mux.HandleFunc("GET /auth/telegram/magic", s.handleTelegramMagicLink)
+	mux.HandleFunc("POST /auth/telegram/otp", s.handleTelegramOTPSubmit)
+	mux.HandleFunc("GET /auth/status", s.handleAuthStatus)
+	mux.HandleFunc("POST /logout", s.handleLogout)
+
+	// Admin CLI-token auth (public login page, protected panel)
+	mux.HandleFunc("GET /admin/login", s.handleAdminLoginPage)
+	mux.HandleFunc("POST /admin/login", s.handleAdminLoginSubmit)
+	mux.HandleFunc("POST /admin/logout", s.handleAdminLogout)
+	mux.HandleFunc("GET /admin", s.requireAdmin(s.handleAdminDashboard))
+	mux.HandleFunc("POST /admin/doc/save", s.requireAdmin(s.handleAdminDocSave))
+	mux.HandleFunc("POST /admin/doc/delete", s.requireAdmin(s.handleAdminDocDelete))
+	mux.HandleFunc("POST /admin/user/status", s.requireAdmin(s.handleAdminUserStatus))
+	mux.HandleFunc("POST /admin/user/approver", s.requireAdmin(s.handleAdminUserApprover))
+	mux.HandleFunc("POST /admin/user/revoke-sessions", s.requireAdmin(s.handleAdminUserRevokeSessions))
+	mux.HandleFunc("POST /admin/config/save", s.requireAdmin(s.handleAdminConfigSave))
+	mux.HandleFunc("POST /admin/ai/provider/add", s.requireAdmin(s.handleAdminProviderAdd))
+	mux.HandleFunc("POST /admin/ai/provider/delete", s.requireAdmin(s.handleAdminProviderDelete))
+	mux.HandleFunc("POST /admin/ai/esquema", s.requireAdmin(s.handleAdminGenerateEsquema))
+	mux.HandleFunc("POST /admin/ai/test", s.requireAdmin(s.handleAdminGenerateTest))
+	mux.HandleFunc("POST /admin/import/github", s.requireAdmin(s.handleAdminImportGitHub))
+	mux.HandleFunc("POST /admin/reindex", s.requireAdmin(s.handleAdminReindex))
+	mux.HandleFunc("GET /admin/backup/download", s.requireAdmin(s.handleAdminBackupDownload))
+	mux.HandleFunc("POST /admin/backup/restore", s.requireAdmin(s.handleAdminBackupRestore))
+
+	// Protected study routes
+	mux.HandleFunc("GET /{$}", s.requireUser(s.handleHome))
+	mux.HandleFunc("GET /apuntes/{asig}/{codigo}", s.requireUser(s.handleDoc("apunte")))
+	mux.HandleFunc("GET /esquemas/{asig}/{codigo}", s.requireUser(s.handleDoc("esquema")))
+	mux.HandleFunc("GET /libro/{asig}", s.requireUser(s.handleLibro))
+	mux.HandleFunc("GET /buscar", s.requireUser(s.handleSearch))
+	mux.HandleFunc("GET /tests", s.requireUser(s.handleTestsList))
+	mux.HandleFunc("GET /tests/{asig}/{codigo}", s.requireUser(s.handleTestRunner))
+
+	// JSON API
+	mux.HandleFunc("GET /api/v1/tests/{asig}/{codigo}", s.requireUser(s.handleAPITestBank))
+	mux.HandleFunc("POST /api/v1/tests/answer", s.requireUser(s.handleAPITestAnswer))
+	mux.HandleFunc("POST /api/v1/read-progress", s.requireUser(s.handleAPIReadProgress))
+
+	return mux
+}
+
+type baseData struct {
+	Title string
+	User  *auth.User
+}
+
+func (s *Server) render(w http.ResponseWriter, page string, data any, status int) {
+	t, ok := s.tmpl[page]
+	if !ok {
+		http.Error(w, "template not found", http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.WriteHeader(status)
+	if err := t.ExecuteTemplate(w, "layout", data); err != nil {
+		log.Printf("[web] render %s error: %v", page, err)
+	}
+}
+
+func (s *Server) currentUser(r *http.Request) *auth.User {
+	c, err := r.Cookie(auth.UserCookieName)
+	if err != nil || strings.TrimSpace(c.Value) == "" {
+		return nil
+	}
+	u, err := s.users.ValidateSession(r.Context(), c.Value)
+	if err != nil {
+		return nil
+	}
+	return &u
+}
+
+func (s *Server) setUserCookie(w http.ResponseWriter, r *http.Request, token string, exp time.Time) {
+	secure := s.getCfg().CookieSecureAuto && (r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https"))
+	maxAge := int(time.Until(exp).Seconds())
+	if maxAge < 0 {
+		maxAge = 0
+	}
+	http.SetCookie(w, &http.Cookie{
+		Name:     auth.UserCookieName,
+		Value:    token,
+		Path:     "/",
+		Expires:  exp,
+		MaxAge:   maxAge,
+		HttpOnly: true,
+		SameSite: http.SameSiteLaxMode,
+		Secure:   secure,
+	})
+}
+
+func (s *Server) requireUser(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !s.getCfg().RequireUserAuth {
+			next(w, r)
+			return
+		}
+		if c, err := r.Cookie(auth.UserCookieName); err == nil && strings.TrimSpace(c.Value) != "" {
+			if _, exp, renewed, err := s.users.ValidateSessionWithRenew(r.Context(), c.Value); err == nil {
+				if renewed {
+					s.setUserCookie(w, r, c.Value, exp)
+				}
+				next(w, r)
+				return
+			}
+		}
+		// Allow authenticated admins to preview study pages directly
+		if _, ok := s.isAdminAuthenticated(r); ok {
+			next(w, r)
+			return
+		}
+		target := "/login"
+		if r.Method == http.MethodGet && r.URL.RequestURI() != "/" && r.URL.RequestURI() != "" {
+			target = "/login?next=" + url.QueryEscape(r.URL.RequestURI())
+		}
+		http.Redirect(w, r, target, http.StatusSeeOther)
+	}
+}
+
+func safeNextURL(next string) string {
+	next = strings.TrimSpace(next)
+	if next == "" || !strings.HasPrefix(next, "/") || strings.HasPrefix(next, "//") || strings.HasPrefix(next, "/login") {
+		return "/"
+	}
+	return next
+}
+
+func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
+	var docs, pregs int
+	_ = s.db.SQL().QueryRowContext(r.Context(), `SELECT COUNT(*) FROM documentos`).Scan(&docs)
+	_ = s.db.SQL().QueryRowContext(r.Context(), `SELECT COUNT(*) FROM test_preguntas`).Scan(&pregs)
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"ok":         true,
+		"version":    s.version,
+		"documentos": docs,
+		"preguntas":  pregs,
+	})
+}
+
+func (s *Server) handleLoginPage(w http.ResponseWriter, r *http.Request) {
+	next := safeNextURL(r.URL.Query().Get("next"))
+	if s.currentUser(r) != nil {
+		http.Redirect(w, r, next, http.StatusSeeOther)
+		return
+	}
+	cfg := s.getCfg()
+	s.render(w, "login.html", struct {
+		baseData
+		BotUsername string
+		SiteURL     string
+		Next        string
+		Error       string
+		Message     string
+		Pending     bool
+	}{
+		baseData:    baseData{Title: "Entrar"},
+		BotUsername: cfg.TelegramBotUsername,
+		SiteURL:     cfg.SiteURL,
+		Next:        next,
+		Error:       r.URL.Query().Get("err"),
+		Message:     r.URL.Query().Get("msg"),
+		Pending:     r.URL.Query().Get("pending") == "1",
+	}, http.StatusOK)
+}
+
+func (s *Server) handleAuthStatus(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"authenticated": s.currentUser(r) != nil,
+	})
+}
+
+func (s *Server) handleTelegramWidgetCallback(w http.ResponseWriter, r *http.Request) {
+	if !s.allowLoginAttempt(r.RemoteAddr) {
+		http.Redirect(w, r, "/login?err="+url.QueryEscape("Demasiados intentos. Espera unos minutos."), http.StatusSeeOther)
+		return
+	}
+	next := safeNextURL(r.URL.Query().Get("next"))
+	params := make(map[string]string)
+	for k, vals := range r.URL.Query() {
+		if k == "next" || len(vals) == 0 {
+			continue
+		}
+		params[k] = vals[0]
+	}
+	payload, err := auth.VerifyTelegramWidget(s.getCfg().TelegramBotToken, params)
+	if err != nil {
+		http.Redirect(w, r, "/login?err="+url.QueryEscape(err.Error()), http.StatusSeeOther)
+		return
+	}
+	u, _, err := s.users.UpsertTelegramUser(r.Context(), payload)
+	if err != nil {
+		http.Redirect(w, r, "/login?err="+url.QueryEscape("Error guardando usuario"), http.StatusSeeOther)
+		return
+	}
+	s.finishUserLogin(w, r, u, next)
+}
+
+func (s *Server) handleTelegramMagicLink(w http.ResponseWriter, r *http.Request) {
+	if !s.allowLoginAttempt(r.RemoteAddr) {
+		http.Redirect(w, r, "/login?err="+url.QueryEscape("Demasiados intentos. Espera unos minutos."), http.StatusSeeOther)
+		return
+	}
+	next := safeNextURL(r.URL.Query().Get("next"))
+	u, err := s.users.ConsumeLoginMagicToken(r.Context(), r.URL.Query().Get("token"))
+	if err != nil {
+		http.Redirect(w, r, "/login?err="+url.QueryEscape(err.Error()), http.StatusSeeOther)
+		return
+	}
+	s.finishUserLogin(w, r, u, next)
+}
+
+func (s *Server) handleTelegramOTPSubmit(w http.ResponseWriter, r *http.Request) {
+	if !s.allowLoginAttempt(r.RemoteAddr) {
+		http.Redirect(w, r, "/login?err="+url.QueryEscape("Demasiados intentos. Espera unos minutos."), http.StatusSeeOther)
+		return
+	}
+	next := safeNextURL(r.FormValue("next"))
+	u, err := s.users.ConsumeLoginOTP(r.Context(), r.FormValue("code"))
+	if err != nil {
+		http.Redirect(w, r, "/login?err="+url.QueryEscape(err.Error()), http.StatusSeeOther)
+		return
+	}
+	s.finishUserLogin(w, r, u, next)
+}
+
+func (s *Server) finishUserLogin(w http.ResponseWriter, r *http.Request, u auth.User, next string) {
+	switch u.Status {
+	case auth.UserStatusApproved:
+		tok, exp, err := s.users.CreateSession(r.Context(), u.ID)
+		if err != nil {
+			http.Redirect(w, r, "/login?err="+url.QueryEscape("Error creando sesión"), http.StatusSeeOther)
+			return
+		}
+		s.setUserCookie(w, r, tok, exp)
+		http.Redirect(w, r, safeNextURL(next), http.StatusSeeOther)
+	case auth.UserStatusRejected:
+		http.Redirect(w, r, "/login?err="+url.QueryEscape("Tu acceso ha sido rechazado"), http.StatusSeeOther)
+	default:
+		http.Redirect(w, r, "/login?pending=1&msg="+url.QueryEscape("Solicitud recibida. En cuanto un administrador te apruebe en Telegram o /admin podrás entrar."), http.StatusSeeOther)
+	}
+}
+
+func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
+	if c, err := r.Cookie(auth.UserCookieName); err == nil {
+		_ = s.users.DeleteSession(r.Context(), c.Value)
+	}
+	http.SetCookie(w, &http.Cookie{Name: auth.UserCookieName, Value: "", Path: "/", MaxAge: -1, HttpOnly: true})
+	http.Redirect(w, r, "/login", http.StatusSeeOther)
+}
+
+type temaSummary struct {
+	AsignaturaSlug string
+	Codigo         string
+	Titulo         string
+	HasEsquema     bool
+	HasTest        bool
+}
+
+type asigView struct {
+	Slug   string
+	Nombre string
+	Temas  []temaSummary
+}
+
+func (s *Server) handleHome(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	rows, err := s.db.SQL().QueryContext(
+		ctx,
+		`SELECT a.slug, a.nombre, d.codigo, d.titulo,
+		        EXISTS(SELECT 1 FROM documentos e WHERE e.asignatura_id = a.id AND e.tipo = 'esquema' AND e.codigo = d.codigo),
+		        EXISTS(SELECT 1 FROM test_bancos b WHERE b.asignatura_id = a.id AND b.codigo = d.codigo)
+		 FROM documentos d
+		 JOIN asignaturas a ON a.id = d.asignatura_id
+		 WHERE d.tipo = 'apunte' AND a.visible = 1
+		 ORDER BY a.orden ASC, a.nombre ASC, d.codigo ASC`,
+	)
+	var list []asigView
+	idx := make(map[string]int)
+	if err == nil {
+		defer rows.Close()
+		for rows.Next() {
+			var slug, nombre, codigo, titulo string
+			var hasEsq, hasTest int
+			if err := rows.Scan(&slug, &nombre, &codigo, &titulo, &hasEsq, &hasTest); err != nil {
+				continue
+			}
+			pos, ok := idx[slug]
+			if !ok {
+				pos = len(list)
+				idx[slug] = pos
+				list = append(list, asigView{Slug: slug, Nombre: nombre})
+			}
+			list[pos].Temas = append(list[pos].Temas, temaSummary{
+				AsignaturaSlug: slug,
+				Codigo:         codigo,
+				Titulo:         titulo,
+				HasEsquema:     hasEsq == 1,
+				HasTest:        hasTest == 1,
+			})
+		}
+	}
+	s.render(w, "home.html", struct {
+		baseData
+		Asignaturas []asigView
+		SlugOf      func(string) string
+	}{
+		baseData:    baseData{Title: "Apuntes", User: s.currentUser(r)},
+		Asignaturas: list,
+		SlugOf:      func(v string) string { return v },
+	}, http.StatusOK)
+}
+
+type docView struct {
+	ID             int64
+	AsignaturaSlug string
+	AsignaturaName string
+	Tipo           string
+	Codigo         string
+	Titulo         string
+	Markdown       string
+	HTML           template.HTML
+	TOC            []content.TOCItem
+	GeneratedAI    bool
+}
+
+func (s *Server) handleDoc(tipo string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		asig := r.PathValue("asig")
+		codigo := r.PathValue("codigo")
+		var d docView
+		var htmlStr, tocJSON string
+		var genAI int
+		err := s.db.SQL().QueryRowContext(
+			r.Context(),
+			`SELECT d.id, a.slug, a.nombre, d.tipo, d.codigo, d.titulo, d.markdown, d.html_cache, d.toc_json, d.generated_ai
+			 FROM documentos d
+			 JOIN asignaturas a ON a.id = d.asignatura_id
+			 WHERE a.slug = ? AND d.tipo = ? AND d.codigo = ?`,
+			asig, tipo, codigo,
+		).Scan(&d.ID, &d.AsignaturaSlug, &d.AsignaturaName, &d.Tipo, &d.Codigo, &d.Titulo, &d.Markdown, &htmlStr, &tocJSON, &genAI)
+		if err != nil {
+			http.NotFound(w, r)
+			return
+		}
+		d.GeneratedAI = genAI == 1
+		htmlStr = content.LinkifyLegalCitations(htmlStr, s.getCfg().LeyesAPIURL)
+		d.HTML = template.HTML(htmlStr)
+		_ = json.Unmarshal([]byte(tocJSON), &d.TOC)
+
+		var readPct int
+		var lastAnchor string
+		var completed bool
+		u := s.currentUser(r)
+		if u != nil {
+			var comp int
+			_ = s.db.SQL().QueryRowContext(
+				r.Context(),
+				`SELECT scroll_pct, last_anchor, completed FROM user_read_progress WHERE user_id = ? AND documento_id = ?`,
+				u.ID, d.ID,
+			).Scan(&readPct, &lastAnchor, &comp)
+			completed = comp == 1
+		}
+
+		s.render(w, "doc.html", struct {
+			baseData
+			Doc        docView
+			HTML       template.HTML
+			TOC        []content.TOCItem
+			ReadPct    int
+			LastAnchor string
+			Completed  bool
+		}{
+			baseData:   baseData{Title: d.Titulo, User: u},
+			Doc:        d,
+			HTML:       d.HTML,
+			TOC:        d.TOC,
+			ReadPct:    readPct,
+			LastAnchor: lastAnchor,
+			Completed:  completed,
+		}, http.StatusOK)
+	}
+}
+
+func (s *Server) handleLibro(w http.ResponseWriter, r *http.Request) {
+	asig := r.PathValue("asig")
+	var name string
+	if err := s.db.SQL().QueryRowContext(r.Context(), `SELECT nombre FROM asignaturas WHERE slug = ?`, asig).Scan(&name); err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	rows, err := s.db.SQL().QueryContext(
+		r.Context(),
+		`SELECT d.titulo, d.html_cache
+		 FROM documentos d
+		 JOIN asignaturas a ON a.id = d.asignatura_id
+		 WHERE a.slug = ? AND d.tipo = 'apunte'
+		 ORDER BY d.codigo ASC`,
+		asig,
+	)
+	var docs []docView
+	if err == nil {
+		defer rows.Close()
+		for rows.Next() {
+			var t, h string
+			if err := rows.Scan(&t, &h); err == nil {
+				docs = append(docs, docView{Titulo: t, HTML: template.HTML(h)})
+			}
+		}
+	}
+	s.render(w, "libro.html", struct {
+		baseData
+		AsignaturaName string
+		Docs           []docView
+	}{
+		baseData:       baseData{Title: "Libro — " + name, User: s.currentUser(r)},
+		AsignaturaName: name,
+		Docs:           docs,
+	}, http.StatusOK)
+}
+
+func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
+	q := strings.TrimSpace(r.URL.Query().Get("q"))
+	tipo := strings.TrimSpace(r.URL.Query().Get("tipo"))
+	type hitView struct {
+		search.Hit
+		SnippetHTML template.HTML
+	}
+	var hits []hitView
+	if q != "" {
+		res, _ := search.Search(r.Context(), s.db, q, "", tipo, 40)
+		for _, h := range res {
+			hits = append(hits, hitView{Hit: h, SnippetHTML: template.HTML(h.Snippet)})
+		}
+	}
+	s.render(w, "search.html", struct {
+		baseData
+		Query string
+		Tipo  string
+		Hits  []hitView
+	}{
+		baseData: baseData{Title: "Buscar", User: s.currentUser(r)},
+		Query:    q,
+		Tipo:     tipo,
+		Hits:     hits,
+	}, http.StatusOK)
+}
+
+func (s *Server) allowLoginAttempt(ip string) bool {
+	s.loginMu.Lock()
+	defer s.loginMu.Unlock()
+	now := time.Now()
+	cutoff := now.Add(-5 * time.Minute)
+	var kept []time.Time
+	for _, ts := range s.attempts[ip] {
+		if ts.After(cutoff) {
+			kept = append(kept, ts)
+		}
+	}
+	if len(kept) >= 12 {
+		s.attempts[ip] = kept
+		return false
+	}
+	s.attempts[ip] = append(kept, now)
+	return true
+}

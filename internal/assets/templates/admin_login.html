@@ -1,0 +1,14 @@
+{{define "content"}}
+<div class="card" style="max-width:440px;margin:48px auto;">
+  <h1 style="margin-top:0;">Acceso Admin</h1>
+  <p class="muted">Genera un token efímero en terminal con <code>sudo testserver access</code> e introdúcelo aquí:</p>
+  {{if .Error}}<div class="alert alert-bad">{{.Error}}</div>{{end}}
+  <form method="post" action="/admin/login">
+    <label for="token">Token temporal</label>
+    <input type="password" id="token" name="token" placeholder="tm_..." required autofocus>
+    <div style="margin-top:14px;">
+      <button class="btn" type="submit">Entrar al panel</button>
+    </div>
+  </form>
+</div>
+{{end}}

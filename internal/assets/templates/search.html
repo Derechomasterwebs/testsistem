@@ -1,0 +1,32 @@
+{{define "content"}}
+<h1 style="margin-top:0;">Búsqueda global (FTS5)</h1>
+<form action="/buscar" method="get" class="card row" style="margin-bottom:18px;">
+  <input type="text" name="q" value="{{.Query}}" placeholder="Ej: hipoteca, plazo apelación, art. 1124..." style="flex:1;min-width:220px;" autofocus>
+  <select name="tipo" style="width:150px;">
+    <option value="">Todo</option>
+    <option value="apunte" {{if eq .Tipo "apunte"}}selected{{end}}>Apuntes</option>
+    <option value="esquema" {{if eq .Tipo "esquema"}}selected{{end}}>Esquemas</option>
+  </select>
+  <button class="btn" type="submit">Buscar</button>
+</form>
+
+{{if .Query}}
+  <p class="muted">{{len .Hits}} resultados para <strong>{{.Query}}</strong></p>
+  {{range .Hits}}
+    <div class="card" style="margin-bottom:12px;">
+      <div class="row" style="margin-bottom:4px;">
+        <span class="badge badge-accent">{{.AsignaturaName}}</span>
+        <span class="badge">{{.Tipo}} · {{.Codigo}}</span>
+      </div>
+      <h3 style="margin:4px 0;">
+        {{if eq .Tipo "apunte"}}
+          <a href="/apuntes/{{.AsignaturaSlug}}/{{.Codigo}}">{{.Titulo}}</a>
+        {{else}}
+          <a href="/esquemas/{{.AsignaturaSlug}}/{{.Codigo}}">{{.Titulo}}</a>
+        {{end}}
+      </h3>
+      <p class="muted" style="margin:4px 0 0;">{{.SnippetHTML}}</p>
+    </div>
+  {{end}}
+{{end}}
+{{end}}

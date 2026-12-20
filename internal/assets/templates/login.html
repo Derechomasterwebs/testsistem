@@ -1,0 +1,37 @@
+{{define "content"}}
+<div class="card" style="max-width:460px;margin:40px auto;">
+  <h1 style="margin-top:0;">Acceso con Telegram</h1>
+  <p class="muted">Solo necesitas Telegram. Una vez aprobado, tu sesión permanecerá abierta hasta <strong>6 meses</strong> en este navegador (y se renueva automáticamente al usarlo).</p>
+
+  {{if .Error}}<div class="alert alert-bad">{{.Error}}</div>{{end}}
+  {{if .Message}}<div class="alert alert-ok">{{.Message}}</div>{{end}}
+
+  {{if .Pending}}
+    <p class="muted">Cuando un administrador pulse <strong>Aprobar</strong> en Telegram o en <code>/admin</code>, vuelve a pulsar en el enlace del bot o en el botón oficial para entrar.</p>
+  {{end}}
+
+  {{if .BotUsername}}
+    <div style="margin:18px 0;">
+      <h3>1 clic desde el navegador</h3>
+      <script async src="https://telegram.org/js/telegram-widget.js?22"
+              data-telegram-login="{{.BotUsername}}"
+              data-size="large"
+              data-auth-url="{{.SiteURL}}/auth/telegram?next={{.Next}}"
+              data-request-access="write"></script>
+    </div>
+    <hr style="border:0;border-top:1px solid var(--border);margin:20px 0;">
+    <h3>O desde el bot de Telegram</h3>
+    <p class="muted">Abre <a href="https://t.me/{{.BotUsername}}" target="_blank" rel="noopener">@{{.BotUsername}}</a>, envía <code>/login</code> y pulsa <strong>🚀 Entrar con 1 clic</strong> (o pega el código de 6 dígitos):</p>
+    <form method="post" action="/auth/telegram/otp">
+      <input type="hidden" name="next" value="{{.Next}}">
+      <label for="code">Código de 6 dígitos</label>
+      <input type="text" id="code" name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="123456" required>
+      <div style="margin-top:12px;">
+        <button class="btn" type="submit">Entrar</button>
+      </div>
+    </form>
+  {{else}}
+    <div class="alert alert-warn">El bot de Telegram aún no está configurado. Accede a <code>/admin</code> para añadir <code>TELEGRAM_BOT_TOKEN</code> y <code>TELEGRAM_BOT_USERNAME</code>.</div>
+  {{end}}
+</div>
+{{end}}

@@ -1,0 +1,172 @@
+name: Build .deb y publicar repo APT en GitHub Pages
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Versión del paquete (ej. 1.0.0)"
+        required: true
+        default: "1.0.0"
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+concurrency:
+  group: "pages-apt"
+  cancel-in-progress: false
+
+jobs:
+  build-deb-and-apt:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Checkout código
+        uses: actions/checkout@v4
+
+      - name: Determinar versión
+        id: meta
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            VER="${{ inputs.version }}"
+          else
+            VER="${GITHUB_REF_NAME#v}"
+          fi
+          VER="${VER#v}"
+          echo "version=$VER" >> "$GITHUB_OUTPUT"
+          echo "tag=v$VER" >> "$GITHUB_OUTPUT"
+
+      - name: Configurar Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Instalar nfpm y utilidades APT
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq dpkg-dev apt-utils gnupg
+          go install github.com/goreleaser/nfpm/v2/cmd/nfpm@latest
+
+      - name: Compilar binarios (amd64 y arm64, sin CGO)
+        run: |
+          mkdir -p dist
+          LDFLAGS="-s -w -X main.Version=${{ steps.meta.outputs.version }} -X main.Commit=${GITHUB_SHA::7}"
+          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags "$LDFLAGS" -o dist/testserver_amd64 ./cmd/testserver
+          CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -ldflags "$LDFLAGS" -o dist/testserver_arm64 ./cmd/testserver
+
+      - name: Empaquetar .deb (amd64 y arm64)
+        run: |
+          chmod +x packaging/scripts/*.sh
+          for ARCH in amd64 arm64; do
+            cp "dist/testserver_${ARCH}" dist/testserver
+            sed -e "s|\${GOARCH}|${ARCH}|g" -e "s|\${VERSION}|${{ steps.meta.outputs.version }}|g" nfpm.yaml > "/tmp/nfpm_${ARCH}.yaml"
+            nfpm pkg --config "/tmp/nfpm_${ARCH}.yaml" --packager deb --target "dist/testserver_${{ steps.meta.outputs.version }}_${ARCH}.deb"
+          done
+          rm -f dist/testserver
+          ls -lh dist/*.deb
+
+      - name: Publicar GitHub Release con los .deb
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.meta.outputs.tag }}
+          name: "testserver ${{ steps.meta.outputs.tag }}"
+          generate_release_notes: true
+          files: |
+            dist/*.deb
+
+      - name: Construir repositorio APT en ./apt_site
+        env:
+          APT_GPG_PRIVATE_KEY: ${{ secrets.APT_GPG_PRIVATE_KEY }}
+          APT_GPG_PASSPHRASE: ${{ secrets.APT_GPG_PASSPHRASE }}
+        run: |
+          mkdir -p apt_site/pool/main/t/testserver
+          mkdir -p apt_site/dists/stable/main/binary-amd64
+          mkdir -p apt_site/dists/stable/main/binary-arm64
+
+          cp dist/*.deb apt_site/pool/main/t/testserver/
+
+          (cd apt_site && dpkg-scanpackages --arch amd64 pool/ > dists/stable/main/binary-amd64/Packages)
+          gzip -9 -k -f apt_site/dists/stable/main/binary-amd64/Packages
+
+          (cd apt_site && dpkg-scanpackages --arch arm64 pool/ > dists/stable/main/binary-arm64/Packages)
+          gzip -9 -k -f apt_site/dists/stable/main/binary-arm64/Packages
+
+          cat > apt_site/dists/stable/Release <<EOF
+          Origin: Derechomasterwebs
+          Label: testserver APT
+          Suite: stable
+          Codename: stable
+          Architectures: amd64 arm64
+          Components: main
+          Description: Repositorio APT oficial de testserver (Apuntes, Esquemas y Tests de Derecho)
+          Date: $(LC_ALL=C date -Ru)
+          EOF
+          (cd apt_site/dists/stable && apt-ftparchive release . >> Release.new && cat Release.new >> Release && rm -f Release.new)
+
+          SIGNED_LINE="trusted=yes"
+          if [ -n "$APT_GPG_PRIVATE_KEY" ]; then
+            echo "$APT_GPG_PRIVATE_KEY" | gpg --batch --import
+            KEY_ID=$(gpg --list-secret-keys --with-colons | awk -F: '/^sec/{print $5; exit}')
+            gpg --batch --yes --armor --export "$KEY_ID" > apt_site/key.gpg
+            PASSPHRASE_ARGS=""
+            if [ -n "$APT_GPG_PASSPHRASE" ]; then
+              PASSPHRASE_ARGS="--pinentry-mode loopback --passphrase $APT_GPG_PASSPHRASE"
+            fi
+            gpg --batch --yes $PASSPHRASE_ARGS -abs -u "$KEY_ID" -o apt_site/dists/stable/Release.gpg apt_site/dists/stable/Release
+            gpg --batch --yes $PASSPHRASE_ARGS --clearsign -u "$KEY_ID" -o apt_site/dists/stable/InRelease apt_site/dists/stable/Release
+            SIGNED_LINE="signed-by=/usr/share/keyrings/testserver.gpg"
+          fi
+
+          cat > apt_site/index.html <<EOF
+          <!DOCTYPE html>
+          <html lang="es">
+          <head>
+            <meta charset="utf-8">
+            <meta name="viewport" content="width=device-width, initial-scale=1">
+            <title>Repositorio APT — testserver</title>
+            <style>
+              :root { color-scheme: light dark; --bg: #f8fafc; --card: #ffffff; --text: #0f172a; --muted: #475569; --border: #e2e8f0; --accent: #1d4ed8; --code-bg: #0f172a; --code-fg: #f8fafc; }
+              @media (prefers-color-scheme: dark) {
+                :root { --bg: #0b1120; --card: #111827; --text: #f1f5f9; --muted: #94a3b8; --border: #1e293b; --accent: #60a5fa; --code-bg: #020617; --code-fg: #e2e8f0; }
+              }
+              body { font-family: system-ui, -apple-system, sans-serif; background: var(--bg); color: var(--text); max-width: 860px; margin: 0 auto; padding: 32px 16px 60px; line-height: 1.55; }
+              pre { background: var(--code-bg); color: var(--code-fg); padding: 14px; border-radius: 8px; overflow-x: auto; font-size: 0.84rem; }
+              code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+            </style>
+          </head>
+          <body>
+            <h1>Repositorio APT oficial de <code>testserver</code></h1>
+            <p>Versión: <strong>${{ steps.meta.outputs.version }}</strong> · Arquitecturas: <code>amd64</code>, <code>arm64</code></p>
+            <h2>Instalación rápida</h2>
+            <pre>curl -fsSL https://derechomasterwebs.github.io/testsistem/key.gpg | sudo gpg --dearmor -o /usr/share/keyrings/testserver.gpg
+          echo "deb [${SIGNED_LINE}] https://derechomasterwebs.github.io/testsistem stable main" | sudo tee /etc/apt/sources.list.d/testserver.list
+          sudo apt update &amp;&amp; sudo apt install testserver</pre>
+            <h2>Sin firma GPG</h2>
+            <pre>echo "deb [trusted=yes] https://derechomasterwebs.github.io/testsistem stable main" | sudo tee /etc/apt/sources.list.d/testserver.list
+          sudo apt update &amp;&amp; sudo apt install testserver</pre>
+            <h2>Comandos habituales</h2>
+            <pre>sudo testserver import-github --repo Derechomasterwebs/tests
+          sudo testserver access
+          sudo testserver backup /ruta/tests.db</pre>
+          </body>
+          </html>
+          EOF
+          touch apt_site/.nojekyll
+
+      - name: Configurar Pages
+        uses: actions/configure-pages@v5
+
+      - name: Subir artefacto APT para GitHub Pages
+        uses: actions/upload-pages-artifact@v4
+        with:
+          path: apt_site
+
+      - name: Desplegar repositorio APT en GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

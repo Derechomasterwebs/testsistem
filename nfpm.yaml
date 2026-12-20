@@ -1,0 +1,38 @@
+name: "testserver"
+arch: "${GOARCH}"
+platform: "linux"
+version: "${VERSION}"
+section: "web"
+priority: "optional"
+maintainer: "Derechomasterwebs <admin@bcloud.es.eu.org>"
+description: |
+  Servidor autoalojado de Apuntes, Esquemas y Tests de Derecho (TestMaster).
+  Sirve páginas SSR, búsqueda SQLite FTS5, panel /admin para editar Markdown,
+  autenticación de usuarios vía Telegram con aprobadores, tokens CLI para admin
+  y generación automática opcional de tests y esquemas con múltiples APIs IA.
+homepage: "https://github.com/Derechomasterwebs/testsistem"
+license: "MIT"
+depends:
+  - ca-certificates
+contents:
+  - src: ./dist/testserver
+    dst: /usr/bin/testserver
+    file_info:
+      mode: 0755
+  - src: ./packaging/testserver.service
+    dst: /lib/systemd/system/testserver.service
+    file_info:
+      mode: 0644
+  - src: ./packaging/testserver.env
+    dst: /etc/testserver/testserver.env
+    type: config|noreplace
+    file_info:
+      mode: 0640
+  - dst: /var/lib/testserver
+    type: dir
+    file_info:
+      mode: 0750
+scripts:
+  postinstall: ./packaging/scripts/postinst.sh
+  preremove: ./packaging/scripts/prerm.sh
+  postremove: ./packaging/scripts/postrm.sh

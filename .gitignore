@@ -1,0 +1,8 @@
+dist/
+apt_site/
+*.db
+*.db-wal
+*.db-shm
+.env
+/testserver
+*.deb
