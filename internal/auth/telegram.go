@@ -12,9 +12,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"math/big"
+	"mime/multipart"
 	"net/http"
+	"os"
 	"sort"
 	"strconv"
 	"strings"
@@ -816,6 +819,54 @@ func (s *UserStore) answerCallback(ctx context.Context, token, callbackID, text 
 		return err
 	}
 	_ = resp.Body.Close()
+	return nil
+}
+
+// SendDocument uploads a local file (e.g. a generated PDF) to a Telegram chat.
+func (s *UserStore) SendDocument(ctx context.Context, chatID int64, filePath, filename, caption string) error {
+	token := s.botToken()
+	if token == "" {
+		return errors.New("TELEGRAM_BOT_TOKEN no configurado")
+	}
+	f, err := os.Open(filePath)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+
+	var body bytes.Buffer
+	mw := multipart.NewWriter(&body)
+	_ = mw.WriteField("chat_id", strconv.FormatInt(chatID, 10))
+	if strings.TrimSpace(caption) != "" {
+		_ = mw.WriteField("caption", caption)
+	}
+	part, err := mw.CreateFormFile("document", filename)
+	if err != nil {
+		return err
+	}
+	if _, err := io.Copy(part, f); err != nil {
+		return err
+	}
+	if err := mw.Close(); err != nil {
+		return err
+	}
+
+	url := fmt.Sprintf("https://api.telegram.org/bot%s/sendDocument", token)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, &body)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", mw.FormDataContentType())
+	client := &http.Client{Timeout: 2 * time.Minute}
+	resp, err := client.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode >= 400 {
+		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
+		return fmt.Errorf("Telegram sendDocument HTTP %d: %s", resp.StatusCode, string(msg))
+	}
 	return nil
 }
 

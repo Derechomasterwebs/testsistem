@@ -5,8 +5,77 @@
     <h2 style="margin:4px 0 0;">Edición imprimible: {{.AsignaturaName}}</h2>
     <p class="muted" style="margin:2px 0 0;">{{len .Docs}} temas incluidos · Formato editorial A4 listo para PDF o impresión.</p>
   </div>
-  <button class="btn" type="button" onclick="window.print()">🖨️ Imprimir / Guardar PDF</button>
+  <button class="btn" id="tm-book-print-open" type="button">🖨️ Imprimir / Guardar PDF</button>
 </div>
+
+<div id="tm-book-pdf-modal" class="no-print" style="display:none;position:fixed;inset:0;z-index:200;background:rgba(15,23,42,0.55);align-items:center;justify-content:center;padding:16px;">
+  <div class="card" style="max-width:420px;width:100%;">
+    <h3 style="margin-top:0;">Libro PDF: {{.AsignaturaName}}</h3>
+    <p class="muted" style="margin-top:0;">El servidor maqueta el libro completo A4 en segundo plano (portada, índice y capítulos).</p>
+    <div style="display:flex;flex-direction:column;gap:8px;">
+      <button class="btn" id="tm-book-pdf-dl" type="button">⏳ Generar PDF y descargar aquí</button>
+      {{if .User}}<button class="btn btn-secondary" id="tm-book-pdf-tg" type="button">✈️ Enviármelo por Telegram</button>{{end}}
+      <button class="btn btn-secondary btn-sm" id="tm-book-pdf-br" type="button">Imprimir directamente desde el navegador</button>
+    </div>
+    <div id="tm-book-pdf-status" class="muted" style="margin-top:12px;font-size:0.9rem;"></div>
+    <div style="margin-top:14px;text-align:right;">
+      <button class="btn btn-secondary btn-sm" id="tm-book-pdf-close" type="button">Cerrar</button>
+    </div>
+  </div>
+</div>
+<script>
+(function() {
+  const openBtn = document.getElementById("tm-book-print-open");
+  const modal = document.getElementById("tm-book-pdf-modal");
+  const closeBtn = document.getElementById("tm-book-pdf-close");
+  const dlBtn = document.getElementById("tm-book-pdf-dl");
+  const tgBtn = document.getElementById("tm-book-pdf-tg");
+  const brBtn = document.getElementById("tm-book-pdf-br");
+  const statusEl = document.getElementById("tm-book-pdf-status");
+  if (!openBtn || !modal) return;
+  openBtn.onclick = () => { statusEl.textContent = ""; modal.style.display = "flex"; };
+  closeBtn.onclick = () => { modal.style.display = "none"; };
+  brBtn.onclick = () => { modal.style.display = "none"; window.print(); };
+  function enqueue(sendTG) {
+    statusEl.textContent = "Encolando libro en el servidor…";
+    fetch("/api/v1/pdf/enqueue", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ kind: "libro", asig: "{{.AsignaturaSlug}}", send_tg: !!sendTG })
+    })
+    .then(r => r.json())
+    .then(d => {
+      if (d.error) { statusEl.textContent = "Error: " + d.error; return; }
+      statusEl.textContent = sendTG
+        ? "En cola. En cuanto el libro PDF esté listo te llegará a tu chat de Telegram."
+        : "Generando libro PDF en el servidor…";
+      const timer = setInterval(() => {
+        fetch("/api/v1/pdf/status/" + encodeURIComponent(d.job_id))
+          .then(r => r.json())
+          .then(st => {
+            if (st.status === "done") {
+              clearInterval(timer);
+              if (sendTG && st.sent_tg) {
+                statusEl.innerHTML = "✅ Libro enviado a tu Telegram. <a href='" + st.download_url + "'>Descargar también aquí</a>";
+              } else if (st.error) {
+                statusEl.innerHTML = "⚠️ " + st.error + " <a href='" + st.download_url + "'>Descargar aquí</a>";
+              } else {
+                statusEl.innerHTML = "✅ ¡Listo! <a class='btn btn-sm' href='" + st.download_url + "'>Descargar PDF</a>";
+                if (!sendTG) window.location.href = st.download_url;
+              }
+            } else if (st.status === "error") {
+              clearInterval(timer);
+              statusEl.textContent = "❌ Error: " + (st.error || "no se pudo generar");
+            }
+          }).catch(() => {});
+      }, 1500);
+    })
+    .catch(() => { statusEl.textContent = "Error conectando con el servidor."; });
+  }
+  dlBtn.onclick = () => enqueue(false);
+  if (tgBtn) tgBtn.onclick = () => enqueue(true);
+})();
+</script>
 
 <div class="book-sheet">
   <!-- Portada editorial (solo visible en impresión y vista de libro) -->

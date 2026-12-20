@@ -14,6 +14,8 @@ homepage: "https://github.com/Derechomasterwebs/testsistem"
 license: "MIT"
 depends:
   - ca-certificates
+recommends:
+  - weasyprint
 contents:
   - src: ./dist/testserver
     dst: /usr/bin/testserver

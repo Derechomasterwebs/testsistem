@@ -19,6 +19,7 @@ import (
 	"github.com/Derechomasterwebs/testsistem/internal/config"
 	"github.com/Derechomasterwebs/testsistem/internal/content"
 	"github.com/Derechomasterwebs/testsistem/internal/db"
+	"github.com/Derechomasterwebs/testsistem/internal/pdf"
 	"github.com/Derechomasterwebs/testsistem/internal/search"
 )
 
@@ -30,6 +31,7 @@ type Server struct {
 	admin    *auth.Store
 	users    *auth.UserStore
 	ai       *ai.Service
+	pdfQueue *pdf.Queue
 	tmpl     map[string]*template.Template
 	version  string
 	loginMu  sync.Mutex
@@ -52,6 +54,7 @@ func NewServer(cfg config.Config, database *db.DB, version string) (*Server, err
 		func() string { return s.getCfg().TelegramBotToken },
 		func() string { return s.getCfg().SiteURL },
 	)
+	s.pdfQueue = pdf.NewQueue(cfg.PDFCacheDir, s.users.SendDocument)
 
 	pages := []string{"login.html", "home.html", "temas.html", "doc.html", "search.html", "tests.html", "libro.html", "admin_login.html", "admin.html"}
 	for _, p := range pages {
@@ -81,6 +84,7 @@ func (s *Server) ReloadConfig(ctx context.Context) {
 }
 
 func (s *Server) StartBackground(ctx context.Context) {
+	s.pdfQueue.Start(ctx)
 	if s.getCfg().TelegramPollEnabled {
 		go s.users.StartTelegramBotPolling(ctx)
 	}
@@ -192,6 +196,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/v1/tests/{asig}/{codigo}", s.requireUser(s.handleAPITestBank))
 	mux.HandleFunc("POST /api/v1/tests/answer", s.requireUser(s.handleAPITestAnswer))
 	mux.HandleFunc("POST /api/v1/read-progress", s.requireUser(s.handleAPIReadProgress))
+	mux.HandleFunc("POST /api/v1/pdf/enqueue", s.requireUser(s.handleAPIPDFEnqueue))
+	mux.HandleFunc("GET /api/v1/pdf/status/{id}", s.requireUser(s.handleAPIPDFStatus))
+	mux.HandleFunc("GET /api/v1/pdf/download/{id}", s.requireUser(s.handleAPIPDFDownload))
 
 	return mux
 }

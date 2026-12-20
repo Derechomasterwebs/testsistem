@@ -25,8 +25,78 @@
     {{end}}
     <button class="btn btn-secondary btn-sm" id="tm-tts-btn" type="button" title="Escuchar con el lector de voz del navegador">🔊</button>
     {{if .User}}<button class="btn btn-secondary btn-sm" id="tm-mark-read" type="button">{{if .Completed}}Leído ✓{{else}}Marcar leído{{end}}</button>{{end}}
-    <button class="btn btn-secondary btn-sm" onclick="window.print()" title="Imprimir">🖨️ Imprimir</button>
+    <button class="btn btn-secondary btn-sm" id="tm-print-open" type="button" title="Generar PDF o imprimir">🖨️ Imprimir / PDF</button>
   </div>
+
+<div id="tm-pdf-modal" class="no-print" style="display:none;position:fixed;inset:0;z-index:200;background:rgba(15,23,42,0.55);align-items:center;justify-content:center;padding:16px;">
+  <div class="card" style="max-width:420px;width:100%;">
+    <h3 style="margin-top:0;">Imprimir o descargar PDF</h3>
+    <p class="muted" style="margin-top:0;">El servidor genera el PDF en segundo plano con formato editorial A4.</p>
+    <div style="display:flex;flex-direction:column;gap:8px;">
+      <button class="btn" id="tm-pdf-download" type="button">⏳ Generar PDF y descargar aquí</button>
+      {{if .User}}<button class="btn btn-secondary" id="tm-pdf-tg" type="button">✈️ Enviármelo por Telegram</button>{{end}}
+      <button class="btn btn-secondary btn-sm" id="tm-pdf-browser" type="button">Imprimir directamente desde el navegador</button>
+    </div>
+    <div id="tm-pdf-status" class="muted" style="margin-top:12px;font-size:0.9rem;"></div>
+    <div style="margin-top:14px;text-align:right;">
+      <button class="btn btn-secondary btn-sm" id="tm-pdf-close" type="button">Cerrar</button>
+    </div>
+  </div>
+</div>
+<script>
+(function() {
+  const openBtn = document.getElementById("tm-print-open");
+  const modal = document.getElementById("tm-pdf-modal");
+  const closeBtn = document.getElementById("tm-pdf-close");
+  const dlBtn = document.getElementById("tm-pdf-download");
+  const tgBtn = document.getElementById("tm-pdf-tg");
+  const brBtn = document.getElementById("tm-pdf-browser");
+  const statusEl = document.getElementById("tm-pdf-status");
+  if (!openBtn || !modal) return;
+  const payloadBase = { kind: "doc", tipo: "{{.Doc.Tipo}}", asig: "{{.Doc.AsignaturaSlug}}", codigo: "{{.Doc.Codigo}}" };
+  openBtn.onclick = () => { statusEl.textContent = ""; modal.style.display = "flex"; };
+  closeBtn.onclick = () => { modal.style.display = "none"; };
+  brBtn.onclick = () => { modal.style.display = "none"; window.print(); };
+  function enqueue(sendTG) {
+    statusEl.textContent = "Encolando PDF en el servidor…";
+    fetch("/api/v1/pdf/enqueue", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ...payloadBase, send_tg: !!sendTG })
+    })
+    .then(r => r.json())
+    .then(d => {
+      if (d.error) { statusEl.textContent = "Error: " + d.error; return; }
+      statusEl.textContent = sendTG
+        ? "En cola. En cuanto esté listo te llegará a tu chat de Telegram. Puedes cerrar esta ventana y seguir estudiando."
+        : "Generando PDF en el servidor…";
+      const timer = setInterval(() => {
+        fetch("/api/v1/pdf/status/" + encodeURIComponent(d.job_id))
+          .then(r => r.json())
+          .then(st => {
+            if (st.status === "done") {
+              clearInterval(timer);
+              if (sendTG && st.sent_tg) {
+                statusEl.innerHTML = "✅ PDF enviado a tu Telegram. <a href='" + st.download_url + "'>Descargar también aquí</a>";
+              } else if (st.error) {
+                statusEl.innerHTML = "⚠️ " + st.error + " <a href='" + st.download_url + "'>Descargar aquí</a>";
+              } else {
+                statusEl.innerHTML = "✅ ¡Listo! <a class='btn btn-sm' href='" + st.download_url + "'>Descargar PDF</a>";
+                if (!sendTG) window.location.href = st.download_url;
+              }
+            } else if (st.status === "error") {
+              clearInterval(timer);
+              statusEl.textContent = "❌ Error: " + (st.error || "no se pudo generar");
+            }
+          }).catch(() => {});
+      }, 1500);
+    })
+    .catch(() => { statusEl.textContent = "Error conectando con el servidor."; });
+  }
+  dlBtn.onclick = () => enqueue(false);
+  if (tgBtn) tgBtn.onclick = () => enqueue(true);
+})();
+</script>
 
   <div class="reader-body">
     <aside class="reader-sidebar no-print">
